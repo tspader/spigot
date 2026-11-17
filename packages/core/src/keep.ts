@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { z } from "zod";
 import type { Store } from "./store";
 
 export namespace Keep {
@@ -78,6 +79,44 @@ create table if not exists kept (
       const last = state.rows.at(-1)!;
       state.rows = after.all(last.kind, last.id, size);
     }
+  }
+
+  // What a payload becomes: its rows, the reason it cannot be read, or null
+  // when the provider leaves it out altogether.
+  export type Reader = (body: unknown) => Store.Batch | string | null;
+
+  export const reader =
+    <T>(schema: z.ZodType<T>, rows: (value: T) => Store.Batch | null): Reader =>
+    (body) => {
+      const result = schema.safeParse(body);
+      return result.success ? rows(result.data) : z.prettifyError(result.error);
+    };
+
+  export type Read = { batch: Store.Rows; keep: Entry[]; bad: Bad[] };
+
+  export function read(
+    readers: Record<string, Reader>,
+    entries: Entry[],
+  ): Read {
+    const out: Read = {
+      batch: { containers: [], authors: [], threads: [], messages: [] },
+      keep: [],
+      bad: [],
+    };
+    for (const entry of entries) {
+      const got = (readers[entry.kind] ?? (() => "unknown kind"))(entry.body);
+      if (got === null) continue;
+      out.keep.push(entry);
+      if (typeof got === "string")
+        out.bad.push({ kind: entry.kind, id: entry.id, reason: got });
+      else {
+        out.batch.containers.push(...(got.containers ?? []));
+        out.batch.authors.push(...(got.authors ?? []));
+        out.batch.threads.push(...(got.threads ?? []));
+        out.batch.messages.push(...(got.messages ?? []));
+      }
+    }
+    return out;
   }
 
   export const bad = (db: Database): Bad[] =>

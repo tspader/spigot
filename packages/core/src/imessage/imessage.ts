@@ -34,17 +34,8 @@ export namespace Imessage {
 
   const me = "me";
 
-  type Reader = (body: unknown) => Store.Batch | string;
-
-  const reader =
-    <T>(schema: z.ZodType<T>, rows: (value: T) => Store.Batch): Reader =>
-    (body) => {
-      const result = schema.safeParse(body);
-      return result.success ? rows(result.data) : z.prettifyError(result.error);
-    };
-
-  const readers: Record<string, Reader> = {
-    conversation: reader(Api.Conversation, (c) => ({
+  const readers: Record<string, Keep.Reader> = {
+    conversation: Keep.reader(Api.Conversation, (c) => ({
       threads: [
         {
           id: c.id,
@@ -57,7 +48,7 @@ export namespace Imessage {
         },
       ],
     })),
-    message: reader(Api.Message, (m) => {
+    message: Keep.reader(Api.Message, (m) => {
       const author = m.isFromMe ? me : m.sender;
       return {
         authors: [
@@ -84,21 +75,8 @@ export namespace Imessage {
   export type Read = { batch: Store.Rows; bad: Keep.Bad[] };
 
   export function read(entries: Keep.Entry[]): Read {
-    const out: Read = {
-      batch: { containers: [], authors: [], threads: [], messages: [] },
-      bad: [],
-    };
-    for (const entry of entries) {
-      const got = (readers[entry.kind] ?? (() => "unknown kind"))(entry.body);
-      if (typeof got === "string")
-        out.bad.push({ kind: entry.kind, id: entry.id, reason: got });
-      else {
-        out.batch.authors.push(...(got.authors ?? []));
-        out.batch.threads.push(...(got.threads ?? []));
-        out.batch.messages.push(...(got.messages ?? []));
-      }
-    }
-    return out;
+    const { batch, bad } = Keep.read(readers, entries);
+    return { batch, bad };
   }
 
   export const tables = `

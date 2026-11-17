@@ -25,17 +25,8 @@ export namespace Github {
       ? []
       : [{ id: user.id, name: user.login, bot: user.type === "Bot" ? 1 : 0 }];
 
-  type Reader = (body: unknown) => Store.Batch | string;
-
-  const reader =
-    <T>(schema: z.ZodType<T>, rows: (value: T) => Store.Batch): Reader =>
-    (body) => {
-      const result = schema.safeParse(body);
-      return result.success ? rows(result.data) : z.prettifyError(result.error);
-    };
-
-  const readers: Record<string, Reader> = {
-    issue: reader(Api.Issue, (i) => ({
+  const readers: Record<string, Keep.Reader> = {
+    issue: Keep.reader(Api.Issue, (i) => ({
       authors: authors(i.user),
       threads: [
         {
@@ -49,7 +40,7 @@ export namespace Github {
         },
       ],
     })),
-    comment: reader(Api.Comment, (c) => ({
+    comment: Keep.reader(Api.Comment, (c) => ({
       authors: authors(c.user),
       messages: [
         {
@@ -67,21 +58,8 @@ export namespace Github {
   export type Read = { batch: Store.Rows; bad: Keep.Bad[] };
 
   export function read(entries: Keep.Entry[]): Read {
-    const out: Read = {
-      batch: { containers: [], authors: [], threads: [], messages: [] },
-      bad: [],
-    };
-    for (const entry of entries) {
-      const got = (readers[entry.kind] ?? (() => "unknown kind"))(entry.body);
-      if (typeof got === "string")
-        out.bad.push({ kind: entry.kind, id: entry.id, reason: got });
-      else {
-        out.batch.authors.push(...(got.authors ?? []));
-        out.batch.threads.push(...(got.threads ?? []));
-        out.batch.messages.push(...(got.messages ?? []));
-      }
-    }
-    return out;
+    const { batch, bad } = Keep.read(readers, entries);
+    return { batch, bad };
   }
 
   // GitHub orders and filters on a hidden time that the updated_at it returns

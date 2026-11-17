@@ -69,51 +69,20 @@ export namespace Zulip {
     };
   };
 
-  // null is a payload left out by the streams filter.
-  type Reader = (body: unknown) => Store.Batch | string | null;
-
-  const reader =
-    <T>(schema: z.ZodType<T>, rows: (value: T) => Store.Batch | null): Reader =>
-    (body) => {
-      const result = schema.safeParse(body);
-      return result.success ? rows(result.data) : z.prettifyError(result.error);
-    };
-
-  const readers = (streams?: string[]): Record<string, Reader> => ({
-    member: reader(Api.User, (u) => ({
+  // A message outside the streams filter is left out: neither emitted nor kept.
+  const readers = (streams?: string[]): Record<string, Keep.Reader> => ({
+    member: Keep.reader(Api.User, (u) => ({
       authors: [{ id: u.user_id, name: u.full_name, bot: u.is_bot ? 1 : 0 }],
     })),
-    message: reader(Api.Message, (m) =>
+    message: Keep.reader(Api.Message, (m) =>
       streams === undefined || streams.includes(m.display_recipient)
         ? rows(m)
         : null,
     ),
   });
 
-  export type Read = { batch: Store.Rows; keep: Keep.Entry[]; bad: Keep.Bad[] };
-
-  export function read(entries: Keep.Entry[], streams?: string[]): Read {
-    const out: Read = {
-      batch: { containers: [], authors: [], threads: [], messages: [] },
-      keep: [],
-      bad: [],
-    };
-    const by = readers(streams);
-    for (const entry of entries) {
-      const got = (by[entry.kind] ?? (() => "unknown kind"))(entry.body);
-      if (got === null) continue;
-      out.keep.push(entry);
-      if (typeof got === "string")
-        out.bad.push({ kind: entry.kind, id: entry.id, reason: got });
-      else {
-        out.batch.containers.push(...(got.containers ?? []));
-        out.batch.authors.push(...(got.authors ?? []));
-        out.batch.threads.push(...(got.threads ?? []));
-        out.batch.messages.push(...(got.messages ?? []));
-      }
-    }
-    return out;
-  }
+  export const read = (entries: Keep.Entry[], streams?: string[]): Keep.Read =>
+    Keep.read(readers(streams), entries);
 
   const anchor = "anchor";
 
