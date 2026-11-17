@@ -27,11 +27,10 @@ export namespace Http {
     if (reply.status !== 429 && reply.status !== 403) return null;
     const after = reply.headers.get("retry-after");
     if (after !== null) return Number(after) * 1000;
-    if (reply.headers.get("x-ratelimit-remaining") === "0")
-      return Math.max(
-        0,
-        Number(reply.headers.get("x-ratelimit-reset")) * 1000 - now,
-      );
+    if (reply.headers.get("x-ratelimit-remaining") === "0") {
+      const ms = Number(reply.headers.get("x-ratelimit-reset")) * 1000 - now;
+      return ms > 0 ? ms : minute;
+    }
     return reply.status === 429 ? minute : null;
   }
 
@@ -91,7 +90,7 @@ export namespace Http {
       if (d.signal.aborted) return stop();
       if (ms <= 0) return resolve();
       d.signal.addEventListener("abort", stop, { once: true });
-      void d.clock.sleep(ms).then(() => {
+      void d.clock.sleep(ms, d.signal).then(() => {
         d.signal.removeEventListener("abort", stop);
         resolve();
       });

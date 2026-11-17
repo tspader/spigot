@@ -52,10 +52,10 @@ const waits: Wait[] = [
     expect: 1000,
   },
   {
-    name: "a reset already passed waits nothing",
+    name: "a refusal whose reset already passed waits a minute",
     status: 403,
     headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": reset(-60) },
-    expect: 0,
+    expect: 60_000,
   },
   {
     name: "forbidden with quota left is not throttled",
