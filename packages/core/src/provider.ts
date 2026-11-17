@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import fs from "fs";
 import path from "path";
 import type { z } from "zod";
+import type { Clock } from "./clock";
 import type { Http } from "./http";
 import { Keep } from "./keep";
 import type { Limit } from "./limit";
@@ -14,6 +15,7 @@ export namespace Provider {
     db: Database;
     emit: (batch: Store.Batch) => void;
     http: Http.Client;
+    clock: Clock.Source;
     signal: AbortSignal;
   };
 

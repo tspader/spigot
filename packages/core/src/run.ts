@@ -53,6 +53,7 @@ export namespace Run {
         pace: source.provider.pace ?? Limit.pace,
         signal: d.signal,
       }),
+      clock: d.clock,
       signal: d.signal,
     };
     return Promise.resolve()

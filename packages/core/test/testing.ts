@@ -170,6 +170,7 @@ export namespace Testing {
           if (emitted.length === o.stop) halt.abort();
         },
         http: client(provider.pace ?? open, d),
+        clock: d.clock,
         signal: halt.signal,
       },
     };
@@ -386,16 +387,22 @@ export namespace Testing {
 
   export type Hn = { items: Record<number, unknown>; max: number };
 
+  // Like Firebase, an id it does not hold is a 200 with a null body.
+  // Hits read "max" and "<id>".
   export function hn(state: Hn): Fake {
     const hits: string[] = [];
     const server = Bun.serve({
       port: 0,
       fetch(req) {
         const route = new URL(req.url).pathname;
-        hits.push(route);
-        if (route === "/maxitem.json") return Response.json(state.max);
-        const id = Number(/^\/item\/(\d+)\.json$/.exec(route)?.[1]);
-        return Response.json(state.items[id] ?? null);
+        if (route === "/maxitem.json") {
+          hits.push("max");
+          return Response.json(state.max);
+        }
+        const id = /^\/item\/(\d+)\.json$/.exec(route)?.[1];
+        if (id === undefined) return new Response(null, { status: 404 });
+        hits.push(id);
+        return Response.json(state.items[Number(id)] ?? null);
       },
     });
     return { url: server.url.origin, hits, stop: () => server.stop(true) };
