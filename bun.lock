@@ -16,6 +16,7 @@
       "version": "0.0.1",
       "bin": {
         "spigot": "src/main.ts",
+        "spigot-daemon": "src/daemon.ts",
       },
       "dependencies": {
         "@spader/zargs": "catalog:",
