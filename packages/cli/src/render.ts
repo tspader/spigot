@@ -1,4 +1,4 @@
-import type { Engine } from "@spigot/core/engine";
+import type { Run } from "@spigot/core/run";
 import type { Search } from "@spigot/core/search";
 import type { Thread } from "@spigot/core/thread";
 import { todo } from "@spigot/core/todo";
@@ -31,16 +31,10 @@ export namespace Render {
   const count = (n: number, one: string, many: string) =>
     `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 
-  const ended = (s: Engine.Summary): string[] => {
-    if (s.end === "waiting") return [`rate limited until ${when(s.until)} UTC`];
-    return [s.end === "budget" ? "stopped at the page budget" : "caught up"];
-  };
-
-  export const synced = (source: string, s: Engine.Summary): string =>
+  export const synced = (source: string, s: Run.Summary): string =>
     [
-      `${source}: ${count(s.pages, "page", "pages")}`,
-      count(s.entries, "entry", "entries"),
-      ...(s.bad === 0 ? [] : [`${s.bad} unreadable`]),
-      ...ended(s),
+      `${source}: ${count(s.threads, "new thread", "new threads")}`,
+      count(s.messages, "new message", "new messages"),
+      s.end === "done" ? "caught up" : "stopped early",
     ].join(" · ");
 }

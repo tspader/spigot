@@ -1,0 +1,90 @@
+import type { Database } from "bun:sqlite";
+import type { Store } from "./store";
+
+export namespace Keep {
+  export type Entry = { kind: string; id: Store.Id; body: unknown };
+
+  export type Bad = { kind: string; id: Store.Id; reason: string };
+
+  export const tables = `
+create table if not exists kept (
+  kind  text not null,
+  id    not null,
+  body  blob not null,
+  error text,
+  primary key (kind, id)
+) without rowid;
+`;
+
+  const key = (at: { kind: string; id: Store.Id }) =>
+    JSON.stringify([at.kind, at.id]);
+
+  const reasons = (bad: Bad[]) => new Map(bad.map((b) => [key(b), b.reason]));
+
+  // The latest payload fetched for an id replaces the one held.
+  export function put(db: Database, entries: Entry[], bad: Bad[] = []): void {
+    const why = reasons(bad);
+    const upsert = db.query<
+      unknown,
+      [string, Store.Id, Uint8Array, string | null]
+    >(
+      "insert or replace into kept (kind, id, body, error) values (?, ?, ?, ?)",
+    );
+    db.transaction(() => {
+      for (const entry of entries)
+        upsert.run(
+          entry.kind,
+          entry.id,
+          Bun.zstdCompressSync(JSON.stringify(entry.body)),
+          why.get(key(entry)) ?? null,
+        );
+    })();
+  }
+
+  export function mark(db: Database, entries: Entry[], bad: Bad[]): void {
+    const why = reasons(bad);
+    const update = db.query<
+      unknown,
+      [string | null, string, Store.Id, string | null]
+    >("update kept set error = ? where kind = ? and id = ? and error is not ?");
+    db.transaction(() => {
+      for (const entry of entries) {
+        const reason = why.get(key(entry)) ?? null;
+        update.run(reason, entry.kind, entry.id, reason);
+      }
+    })();
+  }
+
+  type Row = { kind: string; id: Store.Id; body: Uint8Array };
+
+  const decoder = new TextDecoder();
+
+  const entry = (row: Row): Entry => ({
+    kind: row.kind,
+    id: row.id,
+    body: JSON.parse(decoder.decode(Bun.zstdDecompressSync(row.body))),
+  });
+
+  export function* pages(db: Database, size: number): Iterable<Entry[]> {
+    const first = db.query<Row, [number]>(
+      "select kind, id, body from kept order by kind, id limit ?",
+    );
+    const after = db.query<Row, [string, Store.Id, number]>(
+      "select kind, id, body from kept where (kind, id) > (?, ?) order by kind, id limit ?",
+    );
+    const state = { rows: first.all(size) };
+    while (state.rows.length > 0) {
+      yield state.rows.map(entry);
+      const last = state.rows.at(-1)!;
+      state.rows = after.all(last.kind, last.id, size);
+    }
+  }
+
+  export const bad = (db: Database): Bad[] =>
+    db
+      .query<
+        Bad,
+        []
+      >("select kind, id, error as reason from kept where error is not null order by kind, id")
+      .all();
+}

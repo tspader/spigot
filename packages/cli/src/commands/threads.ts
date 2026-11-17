@@ -84,7 +84,7 @@ export namespace Threads {
           bots: a.bots,
           sources: a.in,
         };
-        const db = Store.read(Config.db(d.config));
+        const db = Store.read(Config.index(d.config.dir));
         const result = Promise.resolve()
           .then(() => Search.threads(db, o))
           .finally(() => db.close());

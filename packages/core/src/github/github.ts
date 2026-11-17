@@ -1,21 +1,21 @@
 import { z } from "zod";
-import { Limit } from "../limit";
-import { Source } from "../source";
+import { Keep } from "../keep";
+import { Provider } from "../provider";
+import { State } from "../state";
 import type { Store } from "../store";
 import { Api } from "./api";
 
 export namespace Github {
   export const Config = z.strictObject({
-    kind: z.literal("github"),
     repo: z.string().regex(/^[^/\s]+\/[^/\s]+$/),
     token: z.string().min(1).optional(),
     api: z.url().default("https://api.github.com"),
   });
   export type Config = z.infer<typeof Config>;
 
-  export type Options = { page: number };
+  export type Options = { page: number; chunk: number };
 
-  export const defaults: Options = { page: 100 };
+  export const defaults: Options = { page: 100, chunk: 1000 };
 
   const blank = (text: string | null | undefined) =>
     text === undefined || text === null || text === "" ? null : text;
@@ -25,8 +25,17 @@ export namespace Github {
       ? []
       : [{ id: user.id, name: user.login, bot: user.type === "Bot" ? 1 : 0 }];
 
-  const readers: Record<string, Source.Reader> = {
-    issue: Source.reader(Api.Issue, (i) => ({
+  type Reader = (body: unknown) => Store.Batch | string;
+
+  const reader =
+    <T>(schema: z.ZodType<T>, rows: (value: T) => Store.Batch): Reader =>
+    (body) => {
+      const result = schema.safeParse(body);
+      return result.success ? rows(result.data) : z.prettifyError(result.error);
+    };
+
+  const readers: Record<string, Reader> = {
+    issue: reader(Api.Issue, (i) => ({
       authors: authors(i.user),
       threads: [
         {
@@ -37,18 +46,10 @@ export namespace Github {
           title: i.title,
           text: blank(i.body),
           link: null,
-          score: i.reactions?.total_count ?? null,
-          kids: null,
-          extra: JSON.stringify({
-            state: i.state,
-            pull: i.pull_request !== undefined,
-            labels: i.labels.map((label) => label.name),
-          }),
-          gone: 0,
         },
       ],
     })),
-    comment: Source.reader(Api.Comment, (c) => ({
+    comment: reader(Api.Comment, (c) => ({
       authors: authors(c.user),
       messages: [
         {
@@ -58,12 +59,30 @@ export namespace Github {
           author: c.user?.id ?? null,
           time: Date.parse(c.created_at),
           text: blank(c.body),
-          kids: null,
-          gone: 0,
         },
       ],
     })),
   };
+
+  export type Read = { batch: Store.Rows; bad: Keep.Bad[] };
+
+  export function read(entries: Keep.Entry[]): Read {
+    const out: Read = {
+      batch: { containers: [], authors: [], threads: [], messages: [] },
+      bad: [],
+    };
+    for (const entry of entries) {
+      const got = (readers[entry.kind] ?? (() => "unknown kind"))(entry.body);
+      if (typeof got === "string")
+        out.bad.push({ kind: entry.kind, id: entry.id, reason: got });
+      else {
+        out.batch.authors.push(...(got.authors ?? []));
+        out.batch.threads.push(...(got.threads ?? []));
+        out.batch.messages.push(...(got.messages ?? []));
+      }
+    }
+    return out;
+  }
 
   // GitHub orders and filters on a hidden time that the updated_at it returns
   // can trail or lead by years, so no row's updated_at is a safe next since.
@@ -109,47 +128,58 @@ export namespace Github {
       : null;
   };
 
-  export function source(config: Config, o: Options = defaults): Source.Source {
-    const at: Api.At = config;
+  const cursor = "cursor";
 
-    async function* tail(
-      ctx: Source.Ctx,
-      cursor: string | null,
-    ): AsyncGenerator<Source.Page> {
-      const state: Cursor =
-        cursor === null
-          ? { issues: start, comments: start }
-          : Cursor.parse(JSON.parse(cursor));
-      for (const [name, list] of lists) {
-        const pass = { full: true };
-        while (pass.full) {
-          const mark = state[name];
-          const query =
-            mark.jump === null ? mark : { since: mark.jump.since, page: 1 };
-          const batch = await list(ctx, at, { ...query, count: o.page });
-          const here = landed(mark, batch);
-          if (here === null) state[name] = { ...mark, jump: null };
-          else {
-            pass.full = batch.entries.length === o.page;
-            state[name] = next(here, batch, pass.full);
+  const held = (ctx: Provider.Ctx<Config>): Cursor => {
+    const text = State.get(ctx.db, cursor);
+    return text === null
+      ? { issues: start, comments: start }
+      : Cursor.parse(JSON.parse(text));
+  };
+
+  export const provider = (o: Options = defaults): Provider.Provider<Config> =>
+    Provider.define({
+      name: "github",
+      config: Config,
+      pace: { gap: 1000, keep: 0.2 },
+
+      async run(ctx) {
+        const state = held(ctx);
+        for (const [name, list] of lists) {
+          const pass = { full: true };
+          while (pass.full && !ctx.signal.aborted) {
+            const mark = state[name];
+            const query =
+              mark.jump === null ? mark : { since: mark.jump.since, page: 1 };
+            const batch = await list(ctx.http, ctx.config, {
+              ...query,
+              count: o.page,
+            });
+            const here = landed(mark, batch);
+            if (here === null) state[name] = { ...mark, jump: null };
+            else {
+              pass.full = batch.entries.length === o.page;
+              state[name] = next(here, batch, pass.full);
+            }
+            const { batch: rows, bad } = read(batch.entries);
+            ctx.emit(rows);
+            ctx.db.transaction(() => {
+              Keep.put(ctx.db, batch.entries, bad);
+              State.set(ctx.db, cursor, JSON.stringify(state));
+            })();
           }
-          yield {
-            entries: batch.entries,
-            cursor: JSON.stringify(state),
-            marks: [],
-          };
         }
-      }
-    }
-
-    return {
-      limit: {
-        bucket: Limit.bucket(config.api, config.token),
-        gap: 1000,
-        keep: 0.2,
       },
-      tail,
-      normalize: (_, entries) => Source.normalize(readers, entries),
-    };
-  }
+
+      async replay(ctx) {
+        for (const entries of Keep.pages(ctx.db, o.chunk)) {
+          const { batch, bad } = read(entries);
+          ctx.emit(batch);
+          Keep.mark(ctx.db, entries, bad);
+        }
+      },
+
+      link: (config, at) =>
+        `https://github.com/${config.repo}/issues/${at.thread}${at.message === undefined ? "" : `#issuecomment-${at.message}`}`,
+    });
 }

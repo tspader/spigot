@@ -1,11 +1,9 @@
 import { z } from "zod";
 import { Fail } from "../fail";
-import { Http } from "../http";
-import type { Raw } from "../raw";
+import type { Http } from "../http";
+import type { Keep } from "../keep";
 
 export namespace Api {
-  export type Ctx = Http.Ctx;
-
   export type At = { api: string; repo: string; token?: string };
 
   export const User = z.object({
@@ -39,7 +37,10 @@ export namespace Api {
 
   export type Query = { since: string | null; page: number; count: number };
 
-  export type Batch = { entries: Raw.Entry[]; top: string | null };
+  export type Batch = {
+    entries: (Keep.Entry & { id: number })[];
+    top: string | null;
+  };
 
   const headers = (at: At): Record<string, string> => ({
     accept: "application/vnd.github+json",
@@ -58,7 +59,7 @@ export namespace Api {
 
   const list =
     <T extends { updated_at: string }>(l: List<T>) =>
-    async (ctx: Ctx, at: At, q: Query): Promise<Batch> => {
+    async (http: Http.Client, at: At, q: Query): Promise<Batch> => {
       const params = new URLSearchParams({
         ...l.params,
         sort: "updated",
@@ -70,7 +71,7 @@ export namespace Api {
       const url = `${at.api}/repos/${at.repo}${l.route}?${params}`;
       const result = z
         .array(l.row)
-        .safeParse(await Http.json(ctx, { url, headers: headers(at) }));
+        .safeParse(await http.json({ url, headers: headers(at) }));
       if (!result.success)
         throw new Fail.Error("bad-response", {
           url,

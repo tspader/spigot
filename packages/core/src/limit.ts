@@ -1,63 +1,44 @@
-import type { Database } from "bun:sqlite";
-import { Id } from "./id";
-
 export namespace Limit {
-  export type Rule = { bucket: string; gap: number; keep: number };
+  export type Pace = { gap: number; keep: number };
 
   export type Quota = { limit: number; remaining: number; reset: number };
 
-  export type Gate = { rule: Rule; last: number | null; until: number | null };
+  export type Gate = { pace: Pace; last: number | null; until: number | null };
 
-  export type Hold = { bucket: string; until: number };
+  export type Gates = Map<string, Gate>;
 
+  export const pace: Pace = { gap: 1000, keep: 0.2 };
+
+  // A quota belongs to a host and a credential, whichever sources share them.
   export const bucket = (url: string, secret?: string): string =>
-    secret === undefined
-      ? new URL(url).host
-      : `${new URL(url).host} ${Id.hash(secret)}`;
+    secret === undefined ? new URL(url).host : `${new URL(url).host} ${secret}`;
 
-  export const gate = (rule: Rule): Gate => ({ rule, last: null, until: null });
+  export const gates = (): Gates => new Map();
 
-  export const spent = (rule: Rule, quota: Quota): boolean =>
-    quota.remaining <= quota.limit * rule.keep;
+  export function gate(gates: Gates, bucket: string, pace: Pace): Gate {
+    const held = gates.get(bucket);
+    if (held !== undefined) return held;
+    const made: Gate = { pace, last: null, until: null };
+    gates.set(bucket, made);
+    return made;
+  }
 
-  export const pause = (gate: Gate, now: number): number =>
-    Math.max(
-      0,
-      gate.last === null ? 0 : gate.last + gate.rule.gap - now,
-      gate.until === null ? 0 : gate.until - now,
+  export const spent = (pace: Pace, quota: Quota): boolean =>
+    quota.remaining <= quota.limit * pace.keep;
+
+  // Claims the next send time and returns how long to wait for it, so
+  // concurrent callers on one gate are spaced instead of sent together.
+  export function reserve(gate: Gate, now: number): number {
+    const at = Math.max(
+      now,
+      gate.last === null ? now : gate.last + gate.pace.gap,
+      gate.until ?? now,
     );
-
-  export function sent(gate: Gate, now: number): void {
-    gate.last = now;
+    gate.last = at;
+    return at - now;
   }
 
   export function seen(gate: Gate, quota: Quota): void {
-    gate.until = spent(gate.rule, quota) ? quota.reset : null;
-  }
-
-  export const until = (
-    db: Database,
-    bucket: string,
-    now: number,
-  ): number | null =>
-    db
-      .query<
-        { until: number },
-        [string, number]
-      >("select until from limits where bucket = ? and until > ?")
-      .get(bucket, now)?.until ?? null;
-
-  export const held = (db: Database, now: number): Hold[] =>
-    db
-      .query<
-        Hold,
-        [number]
-      >("select bucket, until from limits where until > ? order by bucket")
-      .all(now);
-
-  export function hold(db: Database, bucket: string, until: number): void {
-    db.query<unknown, [string, number]>(
-      "insert or replace into limits (bucket, until) values (?, ?)",
-    ).run(bucket, until);
+    gate.until = spent(gate.pace, quota) ? quota.reset : null;
   }
 }

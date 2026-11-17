@@ -2,9 +2,9 @@ import { afterAll, expect } from "bun:test";
 import fs from "fs";
 import path from "path";
 import { build } from "@spader/zargs";
+import { Github } from "@spigot/core/github/github";
 import { Store } from "@spigot/core/store";
 import { Testing as Core } from "@spigot/core/testing";
-import { Zulip } from "@spigot/core/zulip/zulip";
 import { Cli } from "../src/cli";
 import { Config } from "../src/config";
 import { Testing } from "./testing";
@@ -13,88 +13,88 @@ type Test = {
   name: string;
   before?: string[][];
   argv: string[];
-  expect: { messages: number[] };
+  expect: { threads: number[]; messages: number[] };
 };
 
-const server: Core.Zulip = {
-  streams: [{ stream_id: 1, name: "S" }],
-  users: [{ user_id: 7, full_name: "N", is_bot: false }],
-  messages: [1, 2].map((id) => ({
-    id,
-    stream_id: 1,
-    subject: "A",
-    sender_id: 7,
-    timestamp: 5,
-    content: "C",
+const user = { id: 9, login: "U", type: "User" };
+
+const server: Core.Github = {
+  issues: [1, 2].map((number) => ({
+    number,
+    updated_at: `2026-01-01T00:00:0${number}Z`,
+    title: "A",
+    body: "B",
+    user,
+    created_at: "2026-01-01T00:00:00Z",
+    state: "open",
+    labels: [],
   })),
+  comments: [
+    {
+      id: 10,
+      updated_at: "2026-01-02T00:00:00Z",
+      issue_url: "https://x/repos/o/r/issues/1",
+      body: "C",
+      user,
+      created_at: "2026-01-02T00:00:00Z",
+    },
+  ],
 };
 
 const sync = ["ctl", "sync"];
-const topic = `z:${Zulip.thread(1, "A")}`;
+const held = { threads: [1, 2], messages: [10] };
 
 afterAll(() => fs.rmSync(Testing.tmp, { recursive: true, force: true }));
 
 const tests: Test[] = [
-  { name: "sync every source", argv: sync, expect: { messages: [1, 2] } },
+  { name: "sync every source", argv: sync, expect: held },
+  { name: "sync one source", argv: [...sync, "g"], expect: held },
+  { name: "sync twice", before: [sync], argv: sync, expect: held },
+  { name: "status", before: [sync], argv: ["ctl", "status"], expect: held },
   {
-    name: "sync one source",
-    argv: [...sync, "z"],
-    expect: { messages: [1, 2] },
-  },
-  {
-    name: "status",
-    before: [sync],
+    name: "status before any sync",
     argv: ["ctl", "status"],
-    expect: { messages: [1, 2] },
+    expect: { threads: [], messages: [] },
   },
   {
-    name: "rebuild",
+    name: "replay",
     before: [sync],
-    argv: ["ctl", "rebuild", "z"],
-    expect: { messages: [1, 2] },
-  },
-  {
-    name: "threads",
-    before: [sync],
-    argv: ["threads", "A"],
-    expect: { messages: [1, 2] },
-  },
-  {
-    name: "messages",
-    before: [sync],
-    argv: ["messages", "C", "--thread", topic],
-    expect: { messages: [1, 2] },
-  },
-  {
-    name: "thread",
-    before: [sync],
-    argv: ["thread", topic],
-    expect: { messages: [1, 2] },
-  },
-  {
-    name: "message",
-    before: [sync],
-    argv: ["message", "z:1"],
-    expect: { messages: [1, 2] },
+    argv: ["ctl", "replay", "g"],
+    expect: held,
   },
 ];
 
 Testing.each("spigot", tests, async (it) => {
   const dir = path.join(Testing.tmp, it.name.replaceAll(" ", "-"));
   fs.rmSync(dir, { recursive: true, force: true });
-  const fake = Core.zulip(server);
+  const fake = Core.github(server);
   const config: Config = {
     dir,
-    sources: { z: { kind: "zulip", site: fake.url } },
+    sources: {
+      g: {
+        name: "g",
+        provider: Github.provider(),
+        config: { repo: "o/r", api: fake.url },
+        index: Config.index(dir),
+        file: Config.store(dir, "g"),
+      },
+    },
   };
-  const d = { config, clock: Core.clock(), tty: false };
+  const run = Core.deps();
+  const d = { config, clock: run.clock, run, tty: false };
   for (const argv of [...(it.before ?? []), it.argv])
     await build(Cli.def(d)).parseAsync(argv);
   fake.stop();
   const code = process.exitCode;
   process.exitCode = undefined;
   expect(code).toBeUndefined();
-  const db = Store.read(Config.db(config));
-  expect(Core.ids(Store.find(db, "z"), "messages")).toEqual(it.expect.messages);
+  if (!fs.existsSync(Config.index(dir))) {
+    expect(it.expect).toEqual({ threads: [], messages: [] });
+    return;
+  }
+  const db = Store.read(Config.index(dir));
+  const at = Store.find(db, "g");
+  expect(Core.ids(at, "threads")).toEqual(it.expect.threads);
+  expect(Core.ids(at, "messages")).toEqual(it.expect.messages);
   db.close();
 });

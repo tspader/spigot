@@ -1,11 +1,17 @@
 import { cols, defaultTheme as t } from "@spader/zargs";
 import type { Clock } from "@spigot/core/clock";
+import type { Run } from "@spigot/core/run";
 import { consola } from "consola";
 import { z } from "zod";
 import type { Config } from "./config";
 
 export namespace Shared {
-  export type Deps = { config: Config; clock: Clock.Source; tty: boolean };
+  export type Deps = {
+    config: Config;
+    clock: Clock.Source;
+    run: Run.Deps;
+    tty: boolean;
+  };
 
   export type Argv = Record<string, unknown>;
 

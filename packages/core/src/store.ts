@@ -4,37 +4,33 @@ import path from "path";
 import { Fail } from "./fail";
 
 export namespace Store {
+  export type Id = number | string;
+
   export type Scope = { db: Database; source: number };
 
   export type Named = { id: number; name: string };
 
-  export type Container = { id: number; name: string };
+  export type Container = { id: Id; name: string };
 
-  export type Author = { id: number; name: string; bot: number };
+  export type Author = { id: Id; name: string; bot: number };
 
   export type Thread = {
-    id: number;
-    container: number | null;
-    author: number | null;
+    id: Id;
+    container: Id | null;
+    author: Id | null;
     time: number | null;
     title: string | null;
     text: string | null;
     link: string | null;
-    score: number | null;
-    kids: string | null;
-    extra: string | null;
-    gone: number;
   };
 
   export type Message = {
-    id: number;
-    thread: number | null;
-    parent: number | null;
-    author: number | null;
+    id: Id;
+    thread: Id | null;
+    parent: Id | null;
+    author: Id | null;
     time: number | null;
     text: string | null;
-    kids: string | null;
-    gone: number;
   };
 
   export type Rows = {
@@ -44,13 +40,19 @@ export namespace Store {
     messages: Message[];
   };
 
+  export type Batch = Partial<Rows>;
+
+  export type Written = { threads: number; messages: number };
+
   const pragmas = `
+pragma journal_mode = wal;
 pragma synchronous = normal;
 pragma temp_store = memory;
 pragma cache_size = -262144;
 pragma busy_timeout = 10000;
 `;
 
+  // Ids are the source's own, an integer or a string, so their columns are untyped.
   const tables = `
 create table if not exists sources (
   id   integer primary key,
@@ -58,13 +60,13 @@ create table if not exists sources (
 );
 create table if not exists containers (
   source integer not null,
-  id     integer not null,
+  id     not null,
   name   text not null,
   primary key (source, id)
 ) without rowid;
 create table if not exists authors (
   source integer not null,
-  id     integer not null,
+  id     not null,
   name   text not null,
   bot    integer not null default 0,
   primary key (source, id)
@@ -72,55 +74,26 @@ create table if not exists authors (
 create table if not exists threads (
   key       integer primary key,
   source    integer not null,
-  id        integer not null,
-  container integer,
-  author    integer,
+  id        not null,
+  container,
+  author,
   time      integer,
   title     text,
   text      text,
   link      text,
-  score     integer,
-  kids      text,
-  extra     text,
-  gone      integer not null default 0,
   unique (source, id)
 );
 create table if not exists messages (
   key    integer primary key,
   source integer not null,
-  id     integer not null,
-  thread integer,
-  parent integer,
-  author integer,
+  id     not null,
+  thread,
+  parent,
+  author,
   time   integer,
   text   text,
-  kids   text,
-  gone   integer not null default 0,
   unique (source, id)
 );
-create table if not exists raw (
-  source integer not null,
-  kind   text not null,
-  id     integer not null,
-  body   blob not null,
-  error  text,
-  primary key (source, kind, id)
-) without rowid;
-create table if not exists task (
-  source integer primary key,
-  cursor text,
-  done   integer
-);
-create table if not exists limits (
-  bucket text primary key,
-  until  integer not null
-) without rowid;
-create table if not exists marks (
-  source integer not null,
-  id     integer not null,
-  value  integer not null,
-  primary key (source, id)
-) without rowid;
 create index if not exists messages_thread on messages(source, thread);
 create index if not exists messages_parent on messages(source, parent);
 `;
@@ -134,17 +107,12 @@ create index if not exists messages_parent on messages(source, parent);
     { table: "messages", columns: ["text"] },
   ];
 
-  const mirror = (f: Fts, row: "new" | "old", del: boolean) => `
-  insert into ${f.table}_fts(${del ? `${f.table}_fts, ` : ""}rowid, ${f.columns.join(", ")})
-    values (${del ? "'delete', " : ""}${row}.key, ${f.columns.map((c) => `${row}.${c}`).join(", ")});`;
-
+  // Rows are written once, so the index only ever needs the insert.
   const fts = (f: Fts) => `
 create virtual table if not exists ${f.table}_fts using fts5(${f.columns.join(", ")}, content = '${f.table}', content_rowid = 'key', ${tokenize});
-create trigger if not exists ${f.table}_fts_insert after insert on ${f.table} begin ${mirror(f, "new", false)}
-end;
-create trigger if not exists ${f.table}_fts_update after update of ${f.columns.join(", ")} on ${f.table} begin ${mirror(f, "old", true)} ${mirror(f, "new", false)}
-end;
-create trigger if not exists ${f.table}_fts_delete after delete on ${f.table} begin ${mirror(f, "old", true)}
+create trigger if not exists ${f.table}_fts_insert after insert on ${f.table} begin
+  insert into ${f.table}_fts(rowid, ${f.columns.join(", ")})
+    values (new.key, ${f.columns.map((c) => `new.${c}`).join(", ")});
 end;`;
 
   const schema = [tables, ...search.map(fts)].join("\n");
@@ -194,46 +162,51 @@ end;`;
   const columns: { [K in keyof Rows]: string[] } = {
     containers: ["name"],
     authors: ["name", "bot"],
-    threads: [
-      "container",
-      "author",
-      "time",
-      "title",
-      "text",
-      "link",
-      "score",
-      "kids",
-      "extra",
-      "gone",
-    ],
-    messages: ["thread", "parent", "author", "time", "text", "kids", "gone"],
+    threads: ["container", "author", "time", "title", "text", "link"],
+    messages: ["thread", "parent", "author", "time", "text"],
   };
 
   const order = Object.keys(columns) as (keyof Rows)[];
 
-  const upsert = (table: keyof Rows, c: string[]) =>
-    `insert into ${table} (source, id, ${c.join(", ")})
-  values ($source, $id, ${c.map((name) => `$${name}`).join(", ")})
-  on conflict (source, id) do update set ${c.map((name) => `${name} = excluded.${name}`).join(", ")}
-  where (${c.map((name) => `${table}.${name}`).join(", ")}) is not (${c.map((name) => `excluded.${name}`).join(", ")})`;
+  const insert = (table: keyof Rows, c: string[]) =>
+    `insert or ignore into ${table} (source, id, ${c.join(", ")})
+  values ($source, $id, ${c.map((name) => `$${name}`).join(", ")})`;
 
-  export function write(at: Scope, rows: Rows): void {
+  // A row already held is left as it is: the first write of an id is the only one.
+  export function write(at: Scope, batch: Batch): Written {
+    const written = { containers: 0, authors: 0, threads: 0, messages: 0 };
     at.db.transaction(() => {
       for (const table of order) {
         const put = at.db.query<unknown, Record<string, Value>>(
-          upsert(table, columns[table]),
+          insert(table, columns[table]),
         );
-        for (const row of rows[table]) put.run({ ...row, source: at.source });
+        for (const row of batch[table] ?? [])
+          written[table] += put.run({ ...row, source: at.source }).changes;
       }
     })();
+    return { threads: written.threads, messages: written.messages };
   }
+
+  const forget = (f: Fts) =>
+    `insert into ${f.table}_fts(${f.table}_fts, rowid, ${f.columns.join(", ")})
+  select 'delete', key, ${f.columns.join(", ")} from ${f.table} where source = ?`;
 
   export function clear(at: Scope): void {
     at.db.transaction(() => {
+      for (const f of search)
+        at.db.query<unknown, [number]>(forget(f)).run(at.source);
       for (const table of order.toReversed())
         at.db
           .query<unknown, [number]>(`delete from ${table} where source = ?`)
           .run(at.source);
     })();
   }
+
+  export const count = (at: Scope, table: "threads" | "messages"): number =>
+    at.db
+      .query<
+        { n: number },
+        [number]
+      >(`select count(*) as n from ${table} where source = ?`)
+      .get(at.source)!.n;
 }

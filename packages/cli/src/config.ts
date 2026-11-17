@@ -1,14 +1,14 @@
 import fs from "fs";
 import path from "path";
 import { z } from "zod";
-import { Sources } from "@spigot/core/sources";
+import { Providers } from "@spigot/core/providers";
+import type { Run } from "@spigot/core/run";
 
 export namespace Fail {
+  export type Issue = { key: string; message: string };
+
   export type Data = {
-    "bad-config": {
-      file: string;
-      issues: { key: string; message: string }[];
-    };
+    "bad-config": { file: string; issues: Issue[] };
     "no-source": { name: string; known: string[] };
   };
   export type Kind = keyof Data;
@@ -33,7 +33,7 @@ export namespace Fail {
 
 export interface Config {
   dir: string;
-  sources: Record<string, Sources.Config>;
+  sources: Record<string, Run.Source>;
 }
 
 export namespace Config {
@@ -42,39 +42,104 @@ export namespace Config {
 
   export const Name = z.string().regex(/^[a-z0-9][a-z0-9-]*$/);
 
+  const Entry = z.looseObject({
+    provider: z.string().min(1),
+    index: z.string().min(1).optional(),
+  });
+  type Entry = z.infer<typeof Entry>;
+
   export const Schema = z.strictObject({
     dir: z.string().min(1).optional(),
-    sources: z.record(Name, Sources.Config).default({}),
+    sources: z.record(Name, Entry).default({}),
   });
   export type Schema = z.infer<typeof Schema>;
 
   const expand = (home: string, at: string) =>
     at === "~" || at.startsWith("~/") ? path.join(home, at.slice(1)) : at;
 
-  const shape = (home: string, v: Schema): Config => ({
-    dir: expand(home, v.dir ?? path.join(home, ".local", "share", "spigot")),
-    sources: v.sources,
-  });
+  const issues = (error: z.ZodError, prefix: string[] = []): Fail.Issue[] =>
+    error.issues.map((i) => ({
+      key: [...prefix, ...i.path].join("."),
+      message: i.message,
+    }));
+
+  export const index = (dir: string) => path.join(dir, "index.sqlite");
+
+  export const store = (dir: string, name: string) =>
+    path.join(dir, "sources", `${name}.sqlite`);
+
+  type Read =
+    | { ok: true; source: Run.Source }
+    | { ok: false; issues: Fail.Issue[] };
+
+  // Spigot reads provider and index; the provider checks every other key.
+  function enter(home: string, dir: string, name: string, entry: Entry): Read {
+    const { provider: kind, index: at, ...rest } = entry;
+    const provider = Providers.all[kind];
+    if (provider === undefined)
+      return {
+        ok: false,
+        issues: [
+          {
+            key: `sources.${name}.provider`,
+            message: `no provider named ${kind}; the known ones are ${Object.keys(Providers.all).join(", ")}`,
+          },
+        ],
+      };
+    const result = provider.config.safeParse(rest);
+    if (!result.success)
+      return { ok: false, issues: issues(result.error, ["sources", name]) };
+    return {
+      ok: true,
+      source: {
+        name,
+        provider,
+        config: result.data,
+        index: at === undefined ? index(dir) : expand(home, at),
+        file: store(dir, name),
+      },
+    };
+  }
+
+  function shape(home: string, at: string, v: Schema): Config {
+    const dir = expand(
+      home,
+      v.dir ?? path.join(home, ".local", "share", "spigot"),
+    );
+    const read = Object.entries(v.sources).map(([name, entry]) =>
+      enter(home, dir, name, entry),
+    );
+    const bad = read.flatMap((r) => (r.ok ? [] : r.issues));
+    if (bad.length > 0)
+      throw new Fail.Error("bad-config", { file: at, issues: bad });
+    return {
+      dir,
+      sources: Object.fromEntries(
+        read.flatMap((r) => (r.ok ? [[r.source.name, r.source]] : [])),
+      ),
+    };
+  }
 
   export const read = (at: string): unknown =>
     fs.existsSync(at) ? Bun.TOML.parse(fs.readFileSync(at, "utf8")) : {};
 
   export function init(home: string, at: string = file(home)): Config {
     const result = Schema.safeParse(read(at));
-    if (result.success) return shape(home, result.data);
+    if (result.success) return shape(home, at, result.data);
     throw new Fail.Error("bad-config", {
       file: at,
-      issues: result.error.issues.map((i) => ({
-        key: i.path.join("."),
-        message: i.message,
-      })),
+      issues: issues(result.error),
     });
   }
 
-  export const db = (config: Config): string =>
-    path.join(config.dir, "spigot.sqlite");
+  export const indexes = (config: Config): string[] => [
+    ...new Set([
+      index(config.dir),
+      ...Object.values(config.sources).map((s) => s.index),
+    ]),
+  ];
 
-  export function source(config: Config, name: string): Sources.Config {
+  export function source(config: Config, name: string): Run.Source {
     const found = config.sources[name];
     if (found !== undefined) return found;
     throw new Fail.Error("no-source", {

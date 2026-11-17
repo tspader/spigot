@@ -2,9 +2,10 @@ import { describe, test } from "bun:test";
 import type { Database } from "bun:sqlite";
 import path from "path";
 import type { Clock } from "../src/clock";
-import type { Http } from "../src/http";
+import { Http } from "../src/http";
 import { Limit } from "../src/limit";
-import type { Source } from "../src/source";
+import { Provider } from "../src/provider";
+import type { Run } from "../src/run";
 import { Store } from "../src/store";
 
 export namespace Testing {
@@ -59,17 +60,28 @@ export namespace Testing {
     };
   }
 
-  export const http: Http.Options = {
-    tries: 2,
-    delay: 0,
-    timeout: 100,
-    patience: 50,
-  };
+  export const http: Http.Options = { tries: 2, delay: 0, timeout: 100 };
 
-  export const open: Limit.Rule = { bucket: "B", gap: 0, keep: 0 };
+  export const open: Limit.Pace = { gap: 0, keep: 0 };
+
+  export const deps = (
+    signal: AbortSignal = new AbortController().signal,
+  ): Run.Deps => ({ http, clock: clock(), gates: Limit.gates(), signal });
+
+  export const client = (
+    pace: Limit.Pace = open,
+    d: Run.Deps = deps(),
+  ): Http.Client =>
+    Http.client({
+      options: d.http,
+      clock: d.clock,
+      gates: d.gates,
+      pace,
+      signal: d.signal,
+    });
 
   export const thread = (
-    row: Partial<Store.Thread> & { id: number },
+    row: Partial<Store.Thread> & { id: Store.Id },
   ): Store.Thread => ({
     container: null,
     author: null,
@@ -77,23 +89,17 @@ export namespace Testing {
     title: null,
     text: null,
     link: null,
-    score: null,
-    kids: null,
-    extra: null,
-    gone: 0,
     ...row,
   });
 
   export const message = (
-    row: Partial<Store.Message> & { id: number },
+    row: Partial<Store.Message> & { id: Store.Id },
   ): Store.Message => ({
     thread: null,
     parent: null,
     author: null,
     time: null,
     text: null,
-    kids: null,
-    gone: 0,
     ...row,
   });
 
@@ -132,44 +138,42 @@ export namespace Testing {
     messages: all(at, "messages"),
   });
 
-  export const ids = (at: Store.Scope, table: keyof Store.Rows): number[] =>
-    all<{ id: number }>(at, table).map((r) => r.id);
+  export const ids = (at: Store.Scope, table: keyof Store.Rows): Store.Id[] =>
+    all<{ id: Store.Id }>(at, table).map((r) => r.id);
 
-  export const ctx = (at: Store.Scope): Source.Ctx => ({
-    ...at,
-    http,
-    clock: clock(),
-    gate: Limit.gate(open),
-  });
-
-  export async function pages(
-    pages: AsyncIterable<Source.Page>,
-    stop: (page: Source.Page) => boolean = () => false,
-  ): Promise<Source.Page[]> {
-    const out: Source.Page[] = [];
-    for await (const page of pages) {
-      out.push(page);
-      if (stop(page)) break;
-    }
-    return out;
-  }
-
-  export const fetched = (pages: Source.Page[]): Record<string, number[]> => {
-    const out: Record<string, Set<number>> = {};
-    for (const entry of pages.flatMap((page) => page.entries))
-      (out[entry.kind] ??= new Set()).add(entry.id);
-    return Object.fromEntries(
-      Object.entries(out).map(([kind, ids]) => [
-        kind,
-        [...ids].toSorted((a, b) => a - b),
-      ]),
-    );
+  export type Bench<C> = {
+    ctx: Provider.Ctx<C>;
+    at: Store.Scope;
+    emitted: Store.Batch[];
   };
 
-  export const marked = (pages: Source.Page[]): Map<number, number> =>
-    new Map(
-      pages.flatMap((page) => page.marks).map((mark) => [mark.id, mark.value]),
-    );
+  // A provider's ctx over an in-memory index and file. `stop` aborts the run
+  // once that many batches have been emitted.
+  export function bench<C>(
+    provider: Provider.Provider<C>,
+    config: C,
+    o: { stop?: number; name?: string } = {},
+  ): Bench<C> {
+    const halt = new AbortController();
+    const d = deps(halt.signal);
+    const at = Store.enroll(Store.open(":memory:"), o.name ?? "a");
+    const emitted: Store.Batch[] = [];
+    return {
+      at,
+      emitted,
+      ctx: {
+        config,
+        db: Provider.open(":memory:"),
+        emit: (batch) => {
+          Store.write(at, batch);
+          emitted.push(batch);
+          if (emitted.length === o.stop) halt.abort();
+        },
+        http: client(provider.pace ?? open, d),
+        signal: halt.signal,
+      },
+    };
+  }
 
   export type Fake = { url: string; hits: string[]; stop: () => void };
 
@@ -236,7 +240,7 @@ export namespace Testing {
     return { url: server.url.origin, hits, stop: () => server.stop(true) };
   }
 
-  type Row = { updated_at: string; key?: string };
+  type Row = { updated_at: string; key?: string } & Record<string, unknown>;
 
   export type Github = {
     issues: (Row & { number: number })[];

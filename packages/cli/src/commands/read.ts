@@ -60,7 +60,7 @@ export namespace Read {
     handler: (argv) =>
       Shared.guard(async () => {
         const a = Shared.parse(Args, argv);
-        const db = Store.read(Config.db(d.config));
+        const db = Store.read(Config.index(d.config.dir));
         const window = Promise.resolve()
           .then(() =>
             Thread.window(

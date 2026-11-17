@@ -2,13 +2,15 @@ export namespace Fail {
   export type Data = {
     "no-db": { file: string };
     unsynced: { source: string };
-    "not-found": { what: "thread" | "message"; id: number };
-    "not-in-thread": { id: number };
+    "not-found": { what: "thread" | "message"; id: number | string };
+    "not-in-thread": { id: number | string };
     "bad-query": { query: string; reason: string };
     "bad-since": { since: string };
     http: { url: string; reason: string };
     "bad-response": { url: string; reason: string };
-    throttled: { url: string; until: number };
+    stopped: { url: string };
+    "no-provider": { name: string; known: string[] };
+    "no-replay": { provider: string };
   };
   export type Kind = keyof Data;
 
@@ -25,8 +27,11 @@ export namespace Fail {
     http: (d) => `GET ${d.url} failed: ${d.reason}`,
     "bad-response": (d) =>
       `GET ${d.url} returned something unexpected: ${d.reason}`,
-    throttled: (d) =>
-      `GET ${d.url} is rate limited until ${new Date(d.until).toISOString()}`,
+    stopped: (d) => `stopped before GET ${d.url} finished`,
+    "no-provider": (d) =>
+      `no provider named ${d.name}; the known ones are ${d.known.join(", ")}`,
+    "no-replay": (d) =>
+      `${d.provider} keeps nothing to replay; its sources have to be fetched again`,
   };
 
   export class Error<K extends Kind = Kind> extends globalThis.Error {

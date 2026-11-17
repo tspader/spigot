@@ -85,7 +85,7 @@ export namespace Messages {
               ? undefined
               : { source: a.thread.source, thread: a.thread.id },
         };
-        const db = Store.read(Config.db(d.config));
+        const db = Store.read(Config.index(d.config.dir));
         const result = Promise.resolve()
           .then(() => Search.messages(db, o))
           .finally(() => db.close());

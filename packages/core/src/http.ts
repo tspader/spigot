@@ -3,23 +3,21 @@ import { Fail } from "./fail";
 import { Limit } from "./limit";
 
 export namespace Http {
-  export type Options = {
-    tries: number;
-    delay: number;
-    timeout: number;
-    patience: number;
-  };
+  export type Options = { tries: number; delay: number; timeout: number };
 
-  export const defaults: Options = {
-    tries: 7,
-    delay: 300,
-    timeout: 20_000,
-    patience: 60_000,
-  };
+  export const defaults: Options = { tries: 7, delay: 300, timeout: 20_000 };
 
-  export type Ctx = { http: Options; clock: Clock.Source; gate: Limit.Gate };
+  export type Deps = {
+    options: Options;
+    clock: Clock.Source;
+    gates: Limit.Gates;
+    pace: Limit.Pace;
+    signal: AbortSignal;
+  };
 
   export type Request = { url: string; headers?: Record<string, string> };
+
+  export type Client = { json: (request: Request) => Promise<unknown> };
 
   export type Reply = { status: number; headers: Headers };
 
@@ -64,10 +62,10 @@ export namespace Http {
     }
   };
 
-  async function read(ctx: Ctx, res: Response): Promise<Got> {
+  async function read(d: Deps, gate: Limit.Gate, res: Response): Promise<Got> {
     const left = quota(res);
-    if (left !== null) Limit.seen(ctx.gate, left);
-    const ms = wait(res, ctx.clock.now());
+    if (left !== null) Limit.seen(gate, left);
+    const ms = wait(res, d.clock.now());
     if (ms !== null) return { kind: "wait", ms };
     if (res.status >= 500)
       return { kind: "retry", reason: `status ${res.status}` };
@@ -75,41 +73,61 @@ export namespace Http {
     return parse(await res.text());
   }
 
-  const once = (ctx: Ctx, request: Request) =>
+  const once = (d: Deps, gate: Limit.Gate, request: Request) =>
     fetch(request.url, {
       headers: request.headers,
-      signal: AbortSignal.timeout(ctx.http.timeout),
+      signal: AbortSignal.any([
+        d.signal,
+        AbortSignal.timeout(d.options.timeout),
+      ]),
     })
-      .then((res) => read(ctx, res))
+      .then((res) => read(d, gate, res))
       .catch((error: Error): Got => ({ kind: "retry", reason: error.message }));
 
-  async function attempt(
-    ctx: Ctx,
-    request: Request,
-    n: number,
-  ): Promise<unknown> {
-    const { url } = request;
-    const { clock, gate, http: o } = ctx;
-    const now = clock.now();
-    if (gate.until !== null && gate.until - now > o.patience)
-      throw new Fail.Error("throttled", { url, until: gate.until });
-    await clock.sleep(Limit.pause(gate, now));
-    Limit.sent(gate, clock.now());
-    const got = await once(ctx, request);
-    if (got.kind === "ok") return got.value;
-    if (got.kind === "bad")
-      throw new Fail.Error("bad-response", { url, reason: got.reason });
-    if (got.kind === "fatal")
-      throw new Fail.Error("http", { url, reason: got.reason });
-    const last = n + 1 >= o.tries;
-    if (got.kind === "wait" && (last || got.ms > o.patience))
-      throw new Fail.Error("throttled", { url, until: clock.now() + got.ms });
-    if (got.kind === "retry" && last)
-      throw new Fail.Error("http", { url, reason: got.reason });
-    await clock.sleep(got.kind === "wait" ? got.ms : o.delay * 2 ** n);
-    return attempt(ctx, request, n + 1);
+  // Every wait ends early when the run is stopped.
+  function rest(d: Deps, url: string, ms: number): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const stop = () => reject(new Fail.Error("stopped", { url }));
+      if (d.signal.aborted) return stop();
+      if (ms <= 0) return resolve();
+      d.signal.addEventListener("abort", stop, { once: true });
+      void d.clock.sleep(ms).then(() => {
+        d.signal.removeEventListener("abort", stop);
+        resolve();
+      });
+    });
   }
 
-  export const json = (ctx: Ctx, request: Request): Promise<unknown> =>
-    attempt(ctx, request, 0);
+  // A rate limit is waited out however long it is and never uses up a try.
+  async function json(d: Deps, request: Request): Promise<unknown> {
+    const { url } = request;
+    const gate = Limit.gate(
+      d.gates,
+      Limit.bucket(url, request.headers?.authorization),
+      d.pace,
+    );
+    const state = { n: 0 };
+    while (true) {
+      await rest(d, url, Limit.reserve(gate, d.clock.now()));
+      const got = await once(d, gate, request);
+      if (got.kind === "ok") return got.value;
+      if (got.kind === "bad")
+        throw new Fail.Error("bad-response", { url, reason: got.reason });
+      if (got.kind === "fatal")
+        throw new Fail.Error("http", { url, reason: got.reason });
+      if (got.kind === "wait") {
+        await rest(d, url, got.ms);
+        continue;
+      }
+      if (d.signal.aborted) throw new Fail.Error("stopped", { url });
+      state.n += 1;
+      if (state.n >= d.options.tries)
+        throw new Fail.Error("http", { url, reason: got.reason });
+      await rest(d, url, d.options.delay * 2 ** (state.n - 1));
+    }
+  }
+
+  export const client = (d: Deps): Client => ({
+    json: (request) => json(d, request),
+  });
 }
