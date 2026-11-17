@@ -1,0 +1,21 @@
+{
+  "name": "@spigot/core",
+  "version": "0.0.1",
+  "type": "module",
+  "private": true,
+  "exports": {
+    "./testing": "./test/testing.ts",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:",
+    "typescript": "catalog:"
+  }
+}

@@ -1,0 +1,258 @@
+import { describe, test } from "bun:test";
+import type { Database } from "bun:sqlite";
+import path from "path";
+import type { Clock } from "../src/clock";
+import type { Http } from "../src/http";
+import type { Source } from "../src/source";
+import { Store } from "../src/store";
+
+export namespace Testing {
+  export type Outcome<T, E> = { value: T | undefined; error: E | undefined };
+  export type Class<E> = Function & { prototype: E };
+
+  const is = <E>(error: unknown, Error: Class<E>): error is E =>
+    error instanceof Error;
+
+  export const outcome = <T, E>(
+    fn: () => T | Promise<T>,
+    Error: Class<E>,
+  ): Promise<Outcome<T, E>> =>
+    Promise.resolve()
+      .then(fn)
+      .then(
+        (value) => ({ value, error: undefined }),
+        (error: unknown) => {
+          if (is(error, Error)) return { value: undefined, error };
+          throw error;
+        },
+      );
+
+  export function each<T extends { name: string }>(
+    suite: string,
+    tests: T[],
+    run: (it: T) => void | Promise<void>,
+  ) {
+    describe(suite, () => {
+      for (const it of tests) test(it.name, () => run(it));
+    });
+  }
+
+  export const tmp = path.join(
+    import.meta.dirname,
+    "..",
+    "..",
+    "..",
+    ".tmp",
+    "core",
+  );
+
+  export const epoch = Date.parse("2026-01-01T00:00:00.000Z");
+
+  export const clock = (): Clock.Source => ({ now: () => epoch });
+
+  export const http: Http.Options = {
+    tries: 2,
+    delay: 0,
+    timeout: 100,
+    patience: 50,
+  };
+
+  export const thread = (
+    row: Partial<Store.Thread> & { id: number },
+  ): Store.Thread => ({
+    container: null,
+    author: null,
+    time: null,
+    title: null,
+    text: null,
+    link: null,
+    score: null,
+    kids: null,
+    extra: null,
+    gone: 0,
+    ...row,
+  });
+
+  export const message = (
+    row: Partial<Store.Message> & { id: number },
+  ): Store.Message => ({
+    thread: null,
+    parent: null,
+    author: null,
+    time: null,
+    text: null,
+    kids: null,
+    gone: 0,
+    ...row,
+  });
+
+  export const rows = (r: Partial<Store.Rows> = {}): Store.Rows => ({
+    containers: [],
+    authors: [],
+    threads: [],
+    messages: [],
+    ...r,
+  });
+
+  export function db(r: Partial<Store.Rows> = {}): Database {
+    const db = Store.open(":memory:");
+    Store.write(db, rows(r));
+    return db;
+  }
+
+  const all = <T>(db: Database, table: string): T[] =>
+    db.query<T, []>(`select * from ${table} order by id`).all();
+
+  export const dump = (db: Database): Store.Rows => ({
+    containers: all(db, "containers"),
+    authors: all(db, "authors"),
+    threads: all(db, "threads"),
+    messages: all(db, "messages"),
+  });
+
+  export const ids = (db: Database, table: keyof Store.Rows): number[] =>
+    all<{ id: number }>(db, table).map((r) => r.id);
+
+  export const ctx = (db: Database): Source.Ctx => ({
+    db,
+    http,
+    clock: clock(),
+  });
+
+  export async function pages(
+    pages: AsyncIterable<Source.Page>,
+    stop: (page: Source.Page) => boolean = () => false,
+  ): Promise<Source.Page[]> {
+    const out: Source.Page[] = [];
+    for await (const page of pages) {
+      out.push(page);
+      if (stop(page)) break;
+    }
+    return out;
+  }
+
+  export const fetched = (pages: Source.Page[]): Record<string, number[]> => {
+    const out: Record<string, Set<number>> = {};
+    for (const entry of pages.flatMap((page) => page.entries))
+      (out[entry.kind] ??= new Set()).add(entry.id);
+    return Object.fromEntries(
+      Object.entries(out).map(([kind, ids]) => [
+        kind,
+        [...ids].toSorted((a, b) => a - b),
+      ]),
+    );
+  };
+
+  export type Fake = { url: string; hits: string[]; stop: () => void };
+
+  export type Zulip = {
+    streams: { stream_id: number; name: string }[];
+    users: { user_id: number; full_name: string; is_bot: boolean }[];
+    messages: { id: number; stream_id: number; subject: string }[];
+  };
+
+  type Narrow = { operator: string; operand: string | number }[];
+
+  const operand = (narrow: Narrow, operator: string) =>
+    narrow.find((term) => term.operator === operator)?.operand;
+
+  export function zulip(state: Zulip): Fake {
+    const hits: string[] = [];
+    const server = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const url = new URL(req.url);
+        const route = url.pathname.replace("/api/v1", "");
+        const topics = /^\/users\/me\/(\d+)\/topics$/.exec(route);
+        if (route === "/users") {
+          hits.push("users");
+          return Response.json({ result: "success", members: state.users });
+        }
+        if (route === "/streams") {
+          hits.push("streams");
+          return Response.json({ result: "success", streams: state.streams });
+        }
+        if (topics !== null) {
+          hits.push(`topics ${topics[1]}`);
+          const newest = new Map<string, number>();
+          for (const m of state.messages)
+            if (m.stream_id === Number(topics[1]))
+              newest.set(m.subject, Math.max(newest.get(m.subject) ?? 0, m.id));
+          return Response.json({
+            result: "success",
+            topics: [...newest].map(([name, max_id]) => ({ name, max_id })),
+          });
+        }
+        const narrow = JSON.parse(
+          url.searchParams.get("narrow") ?? "[]",
+        ) as Narrow;
+        const stream = operand(narrow, "channel");
+        const topic = operand(narrow, "topic");
+        const anchor = Number(url.searchParams.get("anchor"));
+        const count = Number(url.searchParams.get("num_after"));
+        hits.push(`messages ${stream} ${topic ?? "*"} ${anchor}`);
+        const after = state.messages
+          .filter(
+            (m) =>
+              m.stream_id === stream &&
+              (topic === undefined || m.subject === topic) &&
+              m.id > anchor,
+          )
+          .toSorted((a, b) => a.id - b.id);
+        return Response.json({
+          result: "success",
+          messages: after.slice(0, count),
+          found_newest: after.length <= count,
+        });
+      },
+    });
+    return { url: server.url.origin, hits, stop: () => server.stop(true) };
+  }
+
+  export type Github = {
+    issues: { number: number; updated_at: string }[];
+    comments: { id: number; updated_at: string }[];
+  };
+
+  export function github(state: Github): Fake {
+    const hits: string[] = [];
+    const server = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const url = new URL(req.url);
+        const comments = url.pathname.endsWith("/issues/comments");
+        const since = url.searchParams.get("since");
+        const page = Number(url.searchParams.get("page") ?? "1");
+        const count = Number(url.searchParams.get("per_page"));
+        hits.push(
+          `${comments ? "comments" : "issues"} ${since ?? "-"} ${page}`,
+        );
+        const rows: { updated_at: string }[] = comments
+          ? state.comments.toSorted((a, b) => a.id - b.id)
+          : state.issues.toSorted((a, b) => a.number - b.number);
+        const after = rows
+          .filter((row) => since === null || row.updated_at >= since)
+          .toSorted((a, b) => a.updated_at.localeCompare(b.updated_at));
+        return Response.json(after.slice((page - 1) * count, page * count));
+      },
+    });
+    return { url: server.url.origin, hits, stop: () => server.stop(true) };
+  }
+
+  export type Hn = { items: Record<number, unknown>; max: number };
+
+  export function hn(state: Hn): Fake {
+    const hits: string[] = [];
+    const server = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const route = new URL(req.url).pathname;
+        hits.push(route);
+        if (route === "/maxitem.json") return Response.json(state.max);
+        const id = Number(/^\/item\/(\d+)\.json$/.exec(route)?.[1]);
+        return Response.json(state.items[id] ?? null);
+      },
+    });
+    return { url: server.url.origin, hits, stop: () => server.stop(true) };
+  }
+}
