@@ -33,7 +33,8 @@ export namespace Fail {
 
 export interface Config {
   dir: string;
-  sources: Record<string, Run.Source>;
+  sources: Record<string, Config.Source>;
+  daemon?: Config.Daemon;
 }
 
 export namespace Config {
@@ -42,14 +43,23 @@ export namespace Config {
 
   export const Name = z.string().regex(/^[a-z0-9][a-z0-9-]*$/);
 
+  export type Source = Run.Source & { interval?: number };
+
+  const Interval = z.number().min(1);
+
   const Entry = z.looseObject({
     provider: z.string().min(1),
     index: z.string().min(1).optional(),
+    interval: Interval.optional(),
   });
   type Entry = z.infer<typeof Entry>;
 
+  export const Daemon = z.strictObject({ interval: Interval.default(900) });
+  export type Daemon = z.infer<typeof Daemon>;
+
   export const Schema = z.strictObject({
     dir: z.string().min(1).optional(),
+    daemon: Daemon.prefault({}),
     sources: z.record(Name, Entry).default({}),
   });
   export type Schema = z.infer<typeof Schema>;
@@ -69,12 +79,12 @@ export namespace Config {
     path.join(dir, "sources", `${name}.sqlite`);
 
   type Read =
-    | { ok: true; source: Run.Source }
+    | { ok: true; source: Source }
     | { ok: false; issues: Fail.Issue[] };
 
-  // Spigot reads provider and index; the provider checks every other key.
+  // Spigot reads provider, index and interval; the provider checks the rest.
   function enter(home: string, dir: string, name: string, entry: Entry): Read {
-    const { provider: kind, index: at, ...rest } = entry;
+    const { provider: kind, index: at, interval, ...rest } = entry;
     const provider = Providers.all[kind];
     if (provider === undefined)
       return {
@@ -97,6 +107,7 @@ export namespace Config {
         config: result.data,
         index: at === undefined ? index(dir) : expand(home, at),
         file: store(dir, name),
+        interval,
       },
     };
   }
@@ -114,6 +125,7 @@ export namespace Config {
       throw new Fail.Error("bad-config", { file: at, issues: bad });
     return {
       dir,
+      daemon: v.daemon,
       sources: Object.fromEntries(
         read.flatMap((r) => (r.ok ? [[r.source.name, r.source]] : [])),
       ),
@@ -139,7 +151,7 @@ export namespace Config {
     ]),
   ];
 
-  export function source(config: Config, name: string): Run.Source {
+  export function source(config: Config, name: string): Source {
     const found = config.sources[name];
     if (found !== undefined) return found;
     throw new Fail.Error("no-source", {
@@ -147,4 +159,7 @@ export namespace Config {
       known: Object.keys(config.sources),
     });
   }
+
+  export const interval = (config: Config, source: Source): number =>
+    source.interval ?? (config.daemon ?? Daemon.parse({})).interval;
 }

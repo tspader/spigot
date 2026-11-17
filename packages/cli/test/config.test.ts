@@ -81,3 +81,68 @@ Testing.each("config", tests, async (it) => {
   for (const [name, s] of Object.entries(got.value!.sources))
     expect(s.file).toBe(Config.store(dir, name));
 });
+
+type Interval = {
+  name: string;
+  toml: string;
+  expect: { intervals: Record<string, number> } | { issues: string[] };
+};
+
+const source = (name: string, extra = "") =>
+  `[sources.${name}]\nprovider = "github"\nrepo = "o/r"\n${extra}`;
+
+const intervals: Interval[] = [
+  {
+    name: "the daemon interval defaults to 900 seconds",
+    toml: source("a"),
+    expect: { intervals: { a: 900 } },
+  },
+  {
+    name: "the daemon section sets the default",
+    toml: `[daemon]\ninterval = 60\n${source("a")}`,
+    expect: { intervals: { a: 60 } },
+  },
+  {
+    name: "a source sets its own interval and its provider never sees it",
+    toml: `[daemon]\ninterval = 60\n${source("a", "interval = 3600")}\n${source("b")}`,
+    expect: { intervals: { a: 3600, b: 60 } },
+  },
+  {
+    name: "a daemon interval under a second",
+    toml: `[daemon]\ninterval = 0.5`,
+    expect: { issues: ["daemon.interval"] },
+  },
+  {
+    name: "a source interval under a second",
+    toml: source("a", "interval = 0"),
+    expect: { issues: ["sources.a.interval"] },
+  },
+  {
+    name: "an unknown daemon key",
+    toml: `[daemon]\nevery = 60`,
+    expect: { issues: ["daemon"] },
+  },
+];
+
+Testing.each("config intervals", intervals, async (it) => {
+  const at = path.join(home, `${it.name.replaceAll(" ", "-")}.toml`);
+  fs.mkdirSync(home, { recursive: true });
+  fs.writeFileSync(at, it.toml);
+  const got = await Testing.outcome(() => Config.init(home, at));
+  if ("issues" in it.expect) {
+    expect(Testing.kind(got.error)).toBe("bad-config");
+    const error = got.error as Fail.Error<"bad-config">;
+    expect(error.data.issues.map((i) => i.key)).toEqual(it.expect.issues);
+    return;
+  }
+  expect(got.error).toBeUndefined();
+  const config = got.value!;
+  expect(
+    Object.fromEntries(
+      Object.values(config.sources).map((s) => [
+        s.name,
+        Config.interval(config, s),
+      ]),
+    ),
+  ).toEqual(it.expect.intervals);
+});

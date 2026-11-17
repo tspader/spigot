@@ -4,7 +4,8 @@
   "type": "module",
   "private": true,
   "bin": {
-    "spigot": "src/main.ts"
+    "spigot": "src/main.ts",
+    "spigot-daemon": "src/daemon.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
