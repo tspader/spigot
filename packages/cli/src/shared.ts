@@ -23,6 +23,12 @@ export namespace Shared {
     throw new Error(z.prettifyError(result.error));
   }
 
+  // Results go straight to stdout: consola rewrites `code` and _emphasis_
+  // in what it logs, which corrupts quoted text and refs.
+  export const print = (text: string): void => {
+    process.stdout.write(`${text}\n`);
+  };
+
   export const fail = (error: unknown): void => {
     consola.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;

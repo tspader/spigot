@@ -1,7 +1,6 @@
 import type { Command } from "@spader/zargs";
 import { Search } from "@spigot/core/search";
 import { Store } from "@spigot/core/store";
-import { consola } from "consola";
 import { z } from "zod";
 import { Render } from "../render";
 import { Shared } from "../shared";
@@ -85,7 +84,7 @@ export namespace Messages {
         const result = Promise.resolve()
           .then(() => Search.messages(db, o))
           .finally(() => db.close());
-        consola.log(Render.messages(await result, o, Shared.link(d.config)));
+        Shared.print(Render.messages(await result, o, Shared.link(d.config)));
       }),
   });
 }

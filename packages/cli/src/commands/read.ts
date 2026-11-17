@@ -1,7 +1,6 @@
 import type { Command } from "@spader/zargs";
 import { Store } from "@spigot/core/store";
 import { Thread } from "@spigot/core/thread";
-import { consola } from "consola";
 import { z } from "zod";
 import { Config } from "../config";
 import { Render } from "../render";
@@ -66,7 +65,7 @@ export namespace Read {
             ),
           )
           .finally(() => db.close());
-        consola.log(
+        Shared.print(
           Render.thread(a.ref.source, await window, {
             ...a,
             link: (to) => link(a.ref.source, to),

@@ -1,7 +1,6 @@
 import type { Command } from "@spader/zargs";
 import { Search } from "@spigot/core/search";
 import { Store } from "@spigot/core/store";
-import { consola } from "consola";
 import { z } from "zod";
 import { Render } from "../render";
 import { Shared } from "../shared";
@@ -74,7 +73,7 @@ export namespace Threads {
         const result = Promise.resolve()
           .then(() => Search.threads(db, o))
           .finally(() => db.close());
-        consola.log(Render.threads(await result, o, Shared.link(d.config)));
+        Shared.print(Render.threads(await result, o, Shared.link(d.config)));
       }),
   });
 }

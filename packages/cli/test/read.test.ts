@@ -6,7 +6,6 @@ import { Github } from "@spigot/core/github/github";
 import { Provider } from "@spigot/core/provider";
 import { Store } from "@spigot/core/store";
 import { Testing as Core } from "@spigot/core/testing";
-import { consola } from "consola";
 import { z } from "zod";
 import { Cli } from "../src/cli";
 import { Config } from "../src/config";
@@ -472,11 +471,9 @@ F`,
 Testing.each("read", tests, async (it) => {
   const out: string[] = [];
   const errors: string[] = [];
-  const log = spyOn(consola, "log").mockImplementation(((
-    ...args: unknown[]
-  ) => {
-    out.push(args.join(" "));
-  }) as typeof consola.log);
+  const log = spyOn(Shared, "print").mockImplementation((text) => {
+    out.push(text);
+  });
   const fail = spyOn(Shared, "fail").mockImplementation((error) => {
     errors.push(error instanceof Error ? error.message : String(error));
   });
