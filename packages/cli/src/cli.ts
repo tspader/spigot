@@ -9,7 +9,7 @@ export namespace Cli {
   export const def = (d: Shared.Deps): Def => ({
     name: "spigot",
     description:
-      "Local archives of public discussion (Zulip, GitHub issues, Hacker News) in SQLite, one per source, searched together",
+      "A local archive of threaded messages (GitHub issues, Zulip, iMessage, Hacker News) in a SQLite full-text index, searched and read as plain text",
     version: "0.0.1",
     commands: {
       threads: Threads.command(d),

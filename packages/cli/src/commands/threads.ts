@@ -3,7 +3,6 @@ import { Search } from "@spigot/core/search";
 import { Store } from "@spigot/core/store";
 import { consola } from "consola";
 import { z } from "zod";
-import { Config } from "../config";
 import { Render } from "../render";
 import { Shared } from "../shared";
 
@@ -13,15 +12,13 @@ export namespace Threads {
     in: Shared.Names.optional(),
     limit: z.number().int().positive(),
     since: z.string().optional(),
-    min: z.number().int().min(0),
     sort: z.enum(["top", "new"]),
-    gone: z.boolean(),
     bots: z.boolean(),
   });
 
   export const command = (d: Shared.Deps): Command => ({
     description:
-      "Search threads (topics, issues, stories) by title, text, and link, in every source or the ones --in names",
+      "Search threads (issues, topics, stories) by title, text, and link, in the shared index or the one the --in sources live in",
     positionals: {
       query: {
         type: "string",
@@ -33,7 +30,8 @@ export namespace Threads {
     options: {
       in: {
         type: "string",
-        description: "only these sources, comma separated",
+        description:
+          "only these sources, comma separated; they must share an index file",
       },
       limit: {
         alias: "n",
@@ -47,20 +45,10 @@ export namespace Threads {
         description:
           "only threads started since a date (2024-06-01) or a span back from now (30d, 6m, 2y)",
       },
-      min: {
-        type: "number",
-        description: "only threads with at least this score",
-        default: Search.defaults.min,
-      },
       sort: {
         type: "string",
-        description: "top (highest score) or new (newest)",
+        description: "top (most messages) or new (newest)",
         default: "top",
-      },
-      gone: {
-        type: "boolean",
-        description: "include threads the source no longer shows",
-        default: false,
       },
       bots: {
         type: "boolean",
@@ -78,17 +66,15 @@ export namespace Threads {
             a.since === undefined
               ? undefined
               : Search.since(a.since, d.clock.now()),
-          min: a.min,
           sort: a.sort,
-          gone: a.gone,
           bots: a.bots,
           sources: a.in,
         };
-        const db = Store.read(Config.index(d.config.dir));
+        const db = Store.read(Shared.index(d.config, a.in));
         const result = Promise.resolve()
           .then(() => Search.threads(db, o))
           .finally(() => db.close());
-        consola.log(Render.threads(await result, o));
+        consola.log(Render.threads(await result, o, Shared.link(d.config)));
       }),
   });
 }

@@ -3,7 +3,6 @@ import { Search } from "@spigot/core/search";
 import { Store } from "@spigot/core/store";
 import { consola } from "consola";
 import { z } from "zod";
-import { Config } from "../config";
 import { Render } from "../render";
 import { Shared } from "../shared";
 
@@ -15,7 +14,6 @@ export namespace Messages {
     limit: z.number().int().positive(),
     since: z.string().optional(),
     sort: z.enum(["top", "rank", "new"]),
-    gone: z.boolean(),
     bots: z.boolean(),
   });
 
@@ -32,7 +30,8 @@ export namespace Messages {
     options: {
       in: {
         type: "string",
-        description: "only these sources, comma separated",
+        description:
+          "only these sources, comma separated; they must share an index file",
       },
       thread: {
         type: "string",
@@ -52,13 +51,9 @@ export namespace Messages {
       },
       sort: {
         type: "string",
-        description: "top (most replies), rank (best match), or new (newest)",
+        description:
+          "top (most direct replies), rank (best match), or new (newest)",
         default: "top",
-      },
-      gone: {
-        type: "boolean",
-        description: "include messages the source no longer shows",
-        default: false,
       },
       bots: {
         type: "boolean",
@@ -77,7 +72,6 @@ export namespace Messages {
               ? undefined
               : Search.since(a.since, d.clock.now()),
           sort: a.sort,
-          gone: a.gone,
           bots: a.bots,
           sources: a.in,
           in:
@@ -85,11 +79,13 @@ export namespace Messages {
               ? undefined
               : { source: a.thread.source, thread: a.thread.id },
         };
-        const db = Store.read(Config.index(d.config.dir));
+        const names =
+          a.thread === undefined ? a.in : [...(a.in ?? []), a.thread.source];
+        const db = Store.read(Shared.index(d.config, names));
         const result = Promise.resolve()
           .then(() => Search.messages(db, o))
           .finally(() => db.close());
-        consola.log(Render.messages(await result, o));
+        consola.log(Render.messages(await result, o, Shared.link(d.config)));
       }),
   });
 }

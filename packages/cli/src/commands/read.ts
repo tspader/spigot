@@ -12,15 +12,14 @@ export namespace Read {
     ref: Shared.Ref,
     limit: z.number().int().positive(),
     depth: z.number().int().min(0),
-    after: z.number().int().positive().optional(),
+    after: Shared.Id.optional(),
     cap: z.number().int().min(0),
-    gone: z.boolean(),
   });
 
   const command = (
     d: Shared.Deps,
     description: string,
-    at: (id: number) => Thread.At,
+    at: (id: Store.Id) => Thread.At,
   ): Command => ({
     description,
     positionals: {
@@ -34,7 +33,7 @@ export namespace Read {
       limit: {
         alias: "n",
         type: "number",
-        description: "max replies to show",
+        description: "max messages to show",
         default: Thread.defaults.limit,
       },
       depth: {
@@ -43,52 +42,50 @@ export namespace Read {
         default: Thread.defaults.depth,
       },
       after: {
-        type: "number",
-        description: "continue after this reply id",
+        type: "string",
+        description:
+          "continue after this message id, as the last page's hint prints it",
       },
       cap: {
         type: "number",
         description: "max characters per message; 0 for no cap",
-        default: 1000,
-      },
-      gone: {
-        type: "boolean",
-        description: "include replies the source no longer shows",
-        default: false,
+        default: Render.defaults.cap,
       },
     },
     handler: (argv) =>
       Shared.guard(async () => {
         const a = Shared.parse(Args, argv);
-        const db = Store.read(Config.index(d.config.dir));
+        const source = Config.source(d.config, a.ref.source);
+        const link = Shared.link(d.config);
+        const db = Store.read(source.index);
         const window = Promise.resolve()
           .then(() =>
             Thread.window(
               Thread.load(Store.find(db, a.ref.source), at(a.ref.id)),
-              {
-                limit: a.limit,
-                depth: a.depth,
-                after: a.after,
-                gone: a.gone,
-              },
+              { limit: a.limit, depth: a.depth, after: a.after },
             ),
           )
           .finally(() => db.close());
-        consola.log(Render.thread(a.ref.source, await window, a));
+        consola.log(
+          Render.thread(a.ref.source, await window, {
+            ...a,
+            link: (to) => link(a.ref.source, to),
+          }),
+        );
       }),
   });
 
   export const thread = (d: Shared.Deps): Command =>
     command(
       d,
-      "Show a thread and its replies, in the source's own order, as plain text",
+      "Show a thread and its messages as plain text, replies under what they answer, oldest first",
       (id) => ({ thread: id }),
     );
 
   export const message = (d: Shared.Deps): Command =>
     command(
       d,
-      "Show a message with its thread, the messages it answers, and its replies",
+      "Show a message under its thread and the messages it answers, then its replies, or in a flat thread the messages after it",
       (id) => ({ message: id }),
     );
 }
