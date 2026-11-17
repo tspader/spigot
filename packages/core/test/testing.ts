@@ -178,62 +178,93 @@ export namespace Testing {
   export type Fake = { url: string; hits: string[]; stop: () => void };
 
   export type Zulip = {
-    streams: { stream_id: number; name: string }[];
+    streams: { stream_id: number; name: string; web_public: boolean }[];
     users: { user_id: number; full_name: string; is_bot: boolean }[];
-    messages: { id: number; stream_id: number; subject: string }[];
-    unserved?: { id: number; stream_id: number; subject: string }[];
+    messages: ({ id: number; stream_id: number } & Record<string, unknown>)[];
+    auth?: { email: string; key: string };
   };
 
-  type Narrow = { operator: string; operand: string | number }[];
+  type Term = { operator: string; operand: unknown; negated?: boolean };
 
-  const operand = (narrow: Narrow, operator: string) =>
-    narrow.find((term) => term.operator === operator)?.operand;
+  const refuse = (status: number, msg: string) =>
+    Response.json({ result: "error", msg }, { status });
 
+  const basic = (auth: { email: string; key: string }) =>
+    `Basic ${btoa(`${auth.email}:${auth.key}`)}`;
+
+  // As strict as the server: /api/v1 wants Basic auth, and /json is for
+  // spectators, whose message queries must narrow to web-public channels.
+  // Hits read "<root> users" and "<root> messages <channels> <anchor>".
   export function zulip(state: Zulip): Fake {
     const hits: string[] = [];
     const server = Bun.serve({
       port: 0,
       fetch(req) {
         const url = new URL(req.url);
-        const route = url.pathname.replace("/api/v1", "");
-        const topics = /^\/users\/me\/(\d+)\/topics$/.exec(route);
+        const path = /^\/(json|api\/v1)(\/\w+)$/.exec(url.pathname);
+        if (path === null) return refuse(404, "no such route");
+        const [, root, route] = path;
+        const api = root === "api/v1";
+        if (
+          api &&
+          (state.auth === undefined ||
+            req.headers.get("authorization") !== basic(state.auth))
+        )
+          return refuse(401, "unauthorized");
         if (route === "/users") {
-          hits.push("users");
-          return Response.json({ result: "success", members: state.users });
-        }
-        if (route === "/streams") {
-          hits.push("streams");
-          return Response.json({ result: "success", streams: state.streams });
-        }
-        if (topics !== null) {
-          hits.push(`topics ${topics[1]}`);
-          const newest = new Map<string, number>();
-          for (const m of [...state.messages, ...(state.unserved ?? [])])
-            if (m.stream_id === Number(topics[1]))
-              newest.set(m.subject, Math.max(newest.get(m.subject) ?? 0, m.id));
+          hits.push(`${root} users`);
           return Response.json({
             result: "success",
-            topics: [...newest].map(([name, max_id]) => ({ name, max_id })),
+            msg: "",
+            members: state.users,
           });
         }
-        const narrow = JSON.parse(
-          url.searchParams.get("narrow") ?? "[]",
-        ) as Narrow;
-        const stream = operand(narrow, "channel");
-        const topic = operand(narrow, "topic");
-        const anchor = Number(url.searchParams.get("anchor"));
-        const count = Number(url.searchParams.get("num_after"));
-        hits.push(`messages ${stream} ${topic} ${anchor}`);
-        const after = state.messages
-          .filter(
-            (m) =>
-              m.stream_id === stream && m.subject === topic && m.id > anchor,
-          )
+        if (route !== "/messages") return refuse(404, "no such route");
+        const q = url.searchParams;
+        const narrow = JSON.parse(q.get("narrow") ?? "[]") as Term[];
+        const channels = narrow.find(
+          (t) =>
+            (t.operator === "channels" || t.operator === "streams") &&
+            t.negated !== true,
+        )?.operand;
+        if (!api && channels !== "web-public")
+          return refuse(401, "unauthorized");
+        if (channels !== "public" && channels !== "web-public")
+          return refuse(400, "the fake serves only channels narrows");
+        const anchor = q.get("anchor") ?? "";
+        const before = Number(q.get("num_before") ?? 0);
+        const after = Number(q.get("num_after") ?? 0);
+        if (!/^\d+$/.test(anchor)) return refuse(400, "bad anchor");
+        if (before + after > 5000) return refuse(400, "too many messages");
+        hits.push(`${root} messages ${channels} ${anchor}`);
+        const open = new Set(
+          state.streams
+            .filter((s) => channels === "public" || s.web_public)
+            .map((s) => s.stream_id),
+        );
+        const all = state.messages
+          .filter((m) => open.has(m.stream_id))
           .toSorted((a, b) => a.id - b.id);
+        const at = Number(anchor);
+        const older =
+          before === 0 ? [] : all.filter((m) => m.id < at).slice(-before);
+        const here =
+          q.get("include_anchor") === "false"
+            ? []
+            : all.filter((m) => m.id === at);
+        const newer = all.filter((m) => m.id > at).slice(0, after);
+        const html = q.get("apply_markdown") !== "false";
         return Response.json({
           result: "success",
-          messages: after.slice(0, count),
-          found_newest: after.length <= count,
+          msg: "",
+          messages: [...older, ...here, ...newer].map((m) =>
+            html && typeof m.content === "string"
+              ? { ...m, content: `<p>${m.content}</p>` }
+              : m,
+          ),
+          found_anchor: here.length === 1,
+          found_oldest: older.length < before,
+          found_newest: newer.length < after,
         });
       },
     });
