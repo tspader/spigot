@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { Id } from "../id";
+import { Limit } from "../limit";
 import { Mark } from "../mark";
 import type { Raw } from "../raw";
 import { Source } from "../source";
@@ -140,6 +141,7 @@ export namespace Imessage {
     }
 
     return {
+      limit: { bucket: Limit.bucket(config.url), gap: 0, keep: 0 },
       tail,
       normalize: (_, entries) => Source.normalize(readers, entries),
     };

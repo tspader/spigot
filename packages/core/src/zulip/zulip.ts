@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { Id } from "../id";
+import { Limit } from "../limit";
 import { Mark } from "../mark";
 import type { Raw } from "../raw";
 import { Source } from "../source";
@@ -36,17 +37,6 @@ export namespace Zulip {
       if (mark !== undefined && topic.max_id <= mark) return [];
       return [{ topic: topic.name, anchor: mark ?? 0, upto: topic.max_id }];
     });
-
-  function newest(entries: Raw.Entry[]): Mark.Mark[] {
-    const marks = new Map<number, number>();
-    for (const entry of entries) {
-      const message = Api.Message.safeParse(entry.body);
-      if (!message.success) continue;
-      const id = thread(message.data.stream_id, message.data.subject);
-      marks.set(id, Math.max(marks.get(id) ?? 0, message.data.id));
-    }
-    return [...marks].map(([id, value]) => ({ id, value }));
-  }
 
   const blank = (text: string) => (text === "" ? null : text);
 
@@ -88,12 +78,6 @@ export namespace Zulip {
     })),
   };
 
-  const Cursor = z.object({
-    rest: z.array(z.number().int()),
-    anchor: z.number().int(),
-  });
-  type Cursor = z.infer<typeof Cursor>;
-
   type Read = { entries: Raw.Entry[]; anchor: number; last: boolean };
 
   export function source(config: Config, o: Options = defaults): Source.Source {
@@ -111,7 +95,7 @@ export namespace Zulip {
 
     async function* history(
       ctx: Api.Ctx,
-      q: { stream: number; topic?: string },
+      q: { stream: number; topic: string },
       anchor: number,
     ): AsyncGenerator<Read> {
       const state = { anchor, last: false };
@@ -165,46 +149,13 @@ export namespace Zulip {
           yield* topic(ctx, stream.id, want);
     }
 
-    async function* begin(ctx: Source.Ctx): AsyncGenerator<Source.Page> {
-      const users = await Api.users(ctx, at);
-      const streams = await wanted(ctx);
-      const rest = streams.map((stream) => stream.id);
-      yield {
-        entries: [...users, ...streams],
-        cursor: JSON.stringify({ rest, anchor: 0 }),
-        marks: [],
-      };
-      yield* resume(ctx, { rest, anchor: 0 });
-    }
-
-    async function* resume(
-      ctx: Source.Ctx,
-      from: Cursor,
-    ): AsyncGenerator<Source.Page> {
-      const state = { ...from };
-      while (state.rest.length > 0) {
-        const [stream, ...later] = state.rest as [number, ...number[]];
-        for await (const read of history(ctx, { stream }, state.anchor)) {
-          const cursor: Cursor = read.last
-            ? { rest: later, anchor: 0 }
-            : { rest: state.rest, anchor: read.anchor };
-          yield {
-            entries: read.entries,
-            cursor: JSON.stringify(cursor),
-            marks: newest(read.entries),
-          };
-        }
-        state.rest = later;
-        state.anchor = 0;
-      }
-    }
-
     return {
+      limit: {
+        bucket: Limit.bucket(config.site, config.key),
+        gap: 1000,
+        keep: 0.2,
+      },
       tail,
-      scan: (ctx, cursor) =>
-        cursor === null
-          ? begin(ctx)
-          : resume(ctx, Cursor.parse(JSON.parse(cursor))),
       normalize: (_, entries) => Source.normalize(readers, entries),
     };
   }

@@ -107,12 +107,13 @@ create table if not exists raw (
   primary key (source, kind, id)
 ) without rowid;
 create table if not exists task (
-  source integer not null,
-  op     text not null,
+  source integer primary key,
   cursor text,
-  wait   integer,
-  done   integer,
-  primary key (source, op)
+  done   integer
+);
+create table if not exists limits (
+  bucket text primary key,
+  until  integer not null
 ) without rowid;
 create table if not exists marks (
   source integer not null,

@@ -1,6 +1,7 @@
 import { expect } from "bun:test";
 import { Engine } from "../src/engine";
 import { Fail } from "../src/fail";
+import { Limit } from "../src/limit";
 import { Mark } from "../src/mark";
 import { Raw } from "../src/raw";
 import type { Source } from "../src/source";
@@ -9,71 +10,6 @@ import { Task } from "../src/task";
 import { Testing } from "./testing";
 
 const { epoch, message } = Testing;
-const day = 86_400_000;
-
-type Tasks = { [K in Task.Op]?: Partial<Task.State> };
-
-const seed = (at: Store.Scope, tasks: Tasks = {}) => {
-  for (const op of ["tail", "scan"] as const) Task.set(at, op, tasks[op] ?? {});
-};
-
-type Plan = {
-  name: string;
-  tasks?: Tasks;
-  scans: boolean;
-  expect: Engine.Plan;
-};
-
-const plans: Plan[] = [
-  {
-    name: "a source without a scan tails",
-    scans: false,
-    expect: { op: "tail", until: null },
-  },
-  {
-    name: "a scan that never finished comes first",
-    scans: true,
-    expect: { op: "scan", until: null },
-  },
-  {
-    name: "a scan in progress continues",
-    scans: true,
-    tasks: { scan: { cursor: "A", done: epoch - day } },
-    expect: { op: "scan", until: null },
-  },
-  {
-    name: "a recent scan leaves the tail",
-    scans: true,
-    tasks: { scan: { done: epoch - day } },
-    expect: { op: "tail", until: null },
-  },
-  {
-    name: "an old scan is due again",
-    scans: true,
-    tasks: { scan: { done: epoch - 8 * day } },
-    expect: { op: "scan", until: null },
-  },
-  {
-    name: "the due op's wait is reported",
-    scans: false,
-    tasks: { tail: { wait: epoch + 1 } },
-    expect: { op: "tail", until: epoch + 1 },
-  },
-  {
-    name: "a wait in the past is over",
-    scans: false,
-    tasks: { tail: { wait: epoch - 1 } },
-    expect: { op: "tail", until: null },
-  },
-];
-
-Testing.each("Engine.plan", plans, (it) => {
-  const at = Testing.scope();
-  seed(at, it.tasks);
-  expect(Engine.plan(Task.get(at), it.scans, epoch, 7 * day)).toEqual(
-    it.expect,
-  );
-});
 
 type Step = {
   ids: number[];
@@ -82,32 +18,28 @@ type Step = {
   marks?: Mark.Mark[];
 };
 
-type Script = { tail: Step[]; scan?: Step[]; throttled?: number };
+type Script = { tail: Step[]; bucket?: string; throttled?: number };
 
 function source(script: Script, calls: string[]): Source.Source {
-  const fetch = (op: Task.Op, steps: Step[]): Source.Fetch =>
-    async function* (_, cursor) {
-      calls.push(`${op} ${cursor ?? "-"}`);
-      const from = steps.findIndex((step) => step.cursor === cursor) + 1;
-      for (const step of steps.slice(cursor === null ? 0 : from))
-        yield {
-          entries: step.ids.map((id) => ({
-            kind: "A",
-            id,
-            body: step.bad?.includes(id) ?? false,
-          })),
-          cursor: step.cursor,
-          marks: step.marks ?? [],
-        };
-      if (script.throttled !== undefined)
-        throw new Fail.Error("throttled", {
-          url: "U",
-          until: script.throttled,
-        });
-    };
+  const tail: Source.Fetch = async function* (_, cursor) {
+    calls.push(cursor ?? "-");
+    const from = script.tail.findIndex((step) => step.cursor === cursor) + 1;
+    for (const step of script.tail.slice(cursor === null ? 0 : from))
+      yield {
+        entries: step.ids.map((id) => ({
+          kind: "A",
+          id,
+          body: step.bad?.includes(id) ?? false,
+        })),
+        cursor: step.cursor,
+        marks: step.marks ?? [],
+      };
+    if (script.throttled !== undefined)
+      throw new Fail.Error("throttled", { url: "U", until: script.throttled });
+  };
   return {
-    tail: fetch("tail", script.tail),
-    ...(script.scan === undefined ? {} : { scan: fetch("scan", script.scan) }),
+    limit: { ...Testing.open, bucket: script.bucket ?? "A" },
+    tail,
     normalize: (_, entries) => ({
       rows: Testing.rows({
         messages: entries
@@ -124,13 +56,13 @@ function source(script: Script, calls: string[]): Source.Source {
 type Run = {
   name: string;
   rows?: Partial<Store.Rows>;
-  tasks?: Tasks;
+  task?: Partial<Task.State>;
+  holds?: [string, number][];
   script: Script;
   budget?: number;
   runs?: number;
   expect: {
     summary?: {
-      op?: Task.Op;
       end?: Engine.End["end"];
       pages?: number;
       entries?: number;
@@ -140,7 +72,8 @@ type Run = {
     calls?: string[];
     messages?: number[];
     gone?: number[];
-    tasks?: Tasks;
+    task?: Partial<Task.State>;
+    held?: number | null;
     bad?: number[];
     marks?: [number, number][];
   };
@@ -150,13 +83,13 @@ const page = (cursor: string, ...ids: number[]): Step => ({ ids, cursor });
 
 const runs: Run[] = [
   {
-    name: "tail writes each page and its cursor",
+    name: "each page is written with its cursor",
     script: { tail: [page("A", 1), page("B", 2)] },
     expect: {
-      summary: { op: "tail", end: "done", pages: 2, entries: 2, bad: 0 },
-      calls: ["tail -"],
+      summary: { end: "done", pages: 2, entries: 2, bad: 0 },
+      calls: ["-"],
       messages: [1, 2],
-      tasks: { tail: { cursor: "B", done: epoch } },
+      task: { cursor: "B", done: epoch },
     },
   },
   {
@@ -166,42 +99,32 @@ const runs: Run[] = [
     expect: {
       summary: { end: "budget", pages: 1 },
       messages: [1],
-      tasks: { tail: { cursor: "A", done: null } },
+      task: { cursor: "A", done: null },
     },
   },
   {
     name: "a run resumes from the saved cursor",
-    tasks: { tail: { cursor: "A" } },
+    task: { cursor: "A" },
     script: { tail: [page("A", 1), page("B", 2)] },
-    expect: { calls: ["tail A"], messages: [2] },
+    expect: { calls: ["A"], messages: [2] },
   },
   {
-    name: "a source with a scan scans first",
-    script: { tail: [page("A", 1)], scan: [page("B", 2)] },
-    expect: {
-      summary: { op: "scan", end: "done" },
-      calls: ["scan -"],
-      messages: [2],
-      tasks: { scan: { cursor: null, done: epoch } },
-    },
-  },
-  {
-    name: "a finished scan leaves what it did not see as it was",
-    rows: { messages: [message({ id: 1 }), message({ id: 2 })] },
-    script: { tail: [], scan: [page("A", 1)] },
-    expect: { summary: { end: "done" }, messages: [1, 2], gone: [] },
-  },
-  {
-    name: "a scan resumes across runs until it finishes",
-    script: { tail: [], scan: [page("A", 1), page("B", 3)] },
+    name: "runs resume one after another until the source is caught up",
+    script: { tail: [page("A", 1), page("B", 3)] },
     budget: 1,
     runs: 3,
     expect: {
-      summary: { op: "scan", end: "done" },
-      calls: ["scan -", "scan A", "scan B"],
+      summary: { end: "done" },
+      calls: ["-", "A", "B"],
       messages: [1, 3],
-      tasks: { scan: { cursor: null, done: epoch } },
+      task: { cursor: "B", done: epoch },
     },
+  },
+  {
+    name: "a finished run leaves what it did not fetch as it was",
+    rows: { messages: [message({ id: 1 }), message({ id: 2 })] },
+    script: { tail: [page("A", 1)] },
+    expect: { summary: { end: "done" }, messages: [1, 2], gone: [] },
   },
   {
     name: "a page's marks are saved with it",
@@ -211,17 +134,18 @@ const runs: Run[] = [
     expect: { marks: [[5, 9]] },
   },
   {
-    name: "a throttled fetch saves when to come back",
+    name: "a throttled fetch holds its bucket",
     script: { tail: [page("A", 1)], throttled: epoch + 5 },
     expect: {
       summary: { end: "waiting", until: epoch + 5, pages: 1 },
       messages: [1],
-      tasks: { tail: { cursor: "A", wait: epoch + 5, done: null } },
+      task: { cursor: "A", done: null },
+      held: epoch + 5,
     },
   },
   {
-    name: "a waiting op fetches nothing",
-    tasks: { tail: { wait: epoch + 5 } },
+    name: "a held bucket fetches nothing",
+    holds: [["A", epoch + 5]],
     script: { tail: [page("A", 1)] },
     expect: {
       summary: { end: "waiting", until: epoch + 5, pages: 0 },
@@ -230,10 +154,31 @@ const runs: Run[] = [
     },
   },
   {
-    name: "a finished run clears the wait",
-    tasks: { tail: { wait: epoch - 5 } },
+    name: "a throttled source stays held on the next run",
+    script: { tail: [page("A", 1)], throttled: epoch + 5 },
+    runs: 2,
+    expect: {
+      summary: { end: "waiting", until: epoch + 5, pages: 0 },
+      calls: ["-"],
+    },
+  },
+  {
+    name: "a hold that has passed is over",
+    holds: [["A", epoch]],
     script: { tail: [page("A", 1)] },
-    expect: { tasks: { tail: { wait: null } } },
+    expect: { summary: { end: "done" }, calls: ["-"], held: null },
+  },
+  {
+    name: "another bucket's hold does not stop the source",
+    holds: [["B", epoch + 5]],
+    script: { tail: [page("A", 1)] },
+    expect: { summary: { end: "done" }, calls: ["-"] },
+  },
+  {
+    name: "a source sharing a held bucket fetches nothing",
+    holds: [["B", epoch + 5]],
+    script: { tail: [page("A", 1)], bucket: "B" },
+    expect: { summary: { end: "waiting", until: epoch + 5 }, calls: [] },
   },
   {
     name: "an unreadable entry is kept raw and the cursor moves on",
@@ -242,14 +187,16 @@ const runs: Run[] = [
       summary: { entries: 2, bad: 1 },
       messages: [1],
       bad: [2],
-      tasks: { tail: { cursor: "A" } },
+      task: { cursor: "A" },
     },
   },
 ];
 
 Testing.each("Engine.run", runs, async (it) => {
   const at = Testing.scope(it.rows);
-  seed(at, it.tasks);
+  Task.set(at, it.task ?? {});
+  for (const [bucket, until] of it.holds ?? [])
+    Limit.hold(at.db, bucket, until);
   const calls: string[] = [];
   const d = {
     at,
@@ -257,10 +204,9 @@ Testing.each("Engine.run", runs, async (it) => {
     http: Testing.http,
     clock: Testing.clock(),
   };
-  const o = { ...Engine.defaults, budget: it.budget ?? 10 };
   const summaries: Engine.Summary[] = [];
   for (const _ of Array.from({ length: it.runs ?? 1 }))
-    summaries.push(await Engine.run(d, o));
+    summaries.push(await Engine.run(d, { budget: it.budget ?? 10 }));
   const e = it.expect;
   const messages = Testing.dump(at).messages;
   if (e.summary !== undefined)
@@ -272,7 +218,9 @@ Testing.each("Engine.run", runs, async (it) => {
     expect(messages.filter((m) => m.gone === 1).map((m) => m.id)).toEqual(
       e.gone,
     );
-  if (e.tasks !== undefined) expect(Task.get(at)).toMatchObject(e.tasks);
+  if (e.task !== undefined) expect(Task.get(at)).toMatchObject(e.task);
+  if (e.held !== undefined)
+    expect(Limit.until(at.db, d.source.limit.bucket, epoch)).toBe(e.held);
   if (e.bad !== undefined)
     expect(Raw.bad(at).map((bad) => bad.id)).toEqual(e.bad);
   if (e.marks !== undefined) expect([...Mark.get(at)]).toEqual(e.marks);
@@ -328,12 +276,10 @@ Testing.each("Engine.rebuild", rebuilds, async (it) => {
 type Status = {
   name: string;
   rows: Partial<Store.Rows>;
-  tasks: Tasks;
+  task: Partial<Task.State>;
   bad: Raw.Bad[];
   expect: Engine.Status;
 };
-
-const idle: Task.State = { cursor: null, wait: null, done: null };
 
 const statuses: Status[] = [
   {
@@ -342,13 +288,13 @@ const statuses: Status[] = [
       threads: [Testing.thread({ id: 1 })],
       messages: [message({ id: 1 }), message({ id: 2 })],
     },
-    tasks: { tail: { done: epoch } },
+    task: { done: epoch },
     bad: [{ kind: "A", id: 1, reason: "R" }],
     expect: {
       threads: 1,
       messages: 2,
       bad: 1,
-      tasks: { tail: { ...idle, done: epoch }, scan: idle },
+      task: { cursor: null, done: epoch },
     },
   },
 ];
@@ -356,7 +302,7 @@ const statuses: Status[] = [
 Testing.each("Engine.status", statuses, (it) => {
   const at = Testing.scope(it.rows);
   Testing.scope(it.rows, "b", at.db);
-  seed(at, it.tasks);
+  Task.set(at, it.task);
   Raw.put(
     at,
     it.bad.map((bad) => ({ kind: bad.kind, id: bad.id, body: null })),

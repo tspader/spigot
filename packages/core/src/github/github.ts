@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { Limit } from "../limit";
 import { Source } from "../source";
 import type { Store } from "../store";
 import { Api } from "./api";
@@ -64,27 +65,48 @@ export namespace Github {
     })),
   };
 
+  // GitHub orders and filters on a hidden time that the updated_at it returns
+  // can trail or lead by years, so no row's updated_at is a safe next since.
+  // A jump to a later since is kept only if the last row before it comes back,
+  // which proves nothing between them was skipped; otherwise the crawl turns
+  // the page from where it was.
+  const Jump = z.object({ since: z.string(), anchor: z.number().int() });
+
   const Mark = z.object({
     since: z.string().nullable(),
     page: z.number().int(),
+    jump: Jump.nullable().default(null),
   });
   type Mark = z.infer<typeof Mark>;
 
   const Cursor = z.object({ issues: Mark, comments: Mark });
   type Cursor = z.infer<typeof Cursor>;
 
-  const start: Mark = { since: null, page: 1 };
+  const start: Mark = { since: null, page: 1, jump: null };
 
   const lists = [
     ["issues", Api.issues],
     ["comments", Api.comments],
   ] as const;
 
-  const next = (mark: Mark, batch: Api.Batch, full: boolean): Mark => {
-    if (!full) return { since: batch.last ?? mark.since, page: 1 };
-    return batch.last === mark.since
-      ? { since: mark.since, page: mark.page + 1 }
-      : { since: batch.last, page: 1 };
+  const later = (a: string | null, b: string | null) =>
+    a === null || (b !== null && b > a) ? b : a;
+
+  const next = (here: Mark, batch: Api.Batch, full: boolean): Mark => {
+    const last = batch.entries.at(-1);
+    const since = later(here.since, batch.top);
+    const step = { since: here.since, page: full ? here.page + 1 : here.page };
+    return last === undefined || since === null || since === here.since
+      ? { ...step, jump: null }
+      : { ...step, jump: { since, anchor: last.id } };
+  };
+
+  const landed = (mark: Mark, batch: Api.Batch): Mark | null => {
+    const { jump } = mark;
+    if (jump === null) return mark;
+    return batch.entries.some((entry) => entry.id === jump.anchor)
+      ? { since: jump.since, page: 1, jump: null }
+      : null;
   };
 
   export function source(config: Config, o: Options = defaults): Source.Source {
@@ -101,9 +123,16 @@ export namespace Github {
       for (const [name, list] of lists) {
         const pass = { full: true };
         while (pass.full) {
-          const batch = await list(ctx, at, { ...state[name], count: o.page });
-          pass.full = batch.entries.length === o.page;
-          state[name] = next(state[name], batch, pass.full);
+          const mark = state[name];
+          const query =
+            mark.jump === null ? mark : { since: mark.jump.since, page: 1 };
+          const batch = await list(ctx, at, { ...query, count: o.page });
+          const here = landed(mark, batch);
+          if (here === null) state[name] = { ...mark, jump: null };
+          else {
+            pass.full = batch.entries.length === o.page;
+            state[name] = next(here, batch, pass.full);
+          }
           yield {
             entries: batch.entries,
             cursor: JSON.stringify(state),
@@ -114,6 +143,11 @@ export namespace Github {
     }
 
     return {
+      limit: {
+        bucket: Limit.bucket(config.api, config.token),
+        gap: 1000,
+        keep: 0.2,
+      },
       tail,
       normalize: (_, entries) => Source.normalize(readers, entries),
     };

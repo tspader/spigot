@@ -3,6 +3,7 @@ import type { Database } from "bun:sqlite";
 import path from "path";
 import type { Clock } from "../src/clock";
 import type { Http } from "../src/http";
+import { Limit } from "../src/limit";
 import type { Source } from "../src/source";
 import { Store } from "../src/store";
 
@@ -48,7 +49,15 @@ export namespace Testing {
 
   export const epoch = Date.parse("2026-01-01T00:00:00.000Z");
 
-  export const clock = (): Clock.Source => ({ now: () => epoch });
+  export function clock(): Clock.Source {
+    const state = { now: epoch };
+    return {
+      now: () => state.now,
+      sleep: async (ms) => {
+        state.now += ms;
+      },
+    };
+  }
 
   export const http: Http.Options = {
     tries: 2,
@@ -56,6 +65,8 @@ export namespace Testing {
     timeout: 100,
     patience: 50,
   };
+
+  export const open: Limit.Rule = { bucket: "B", gap: 0, keep: 0 };
 
   export const thread = (
     row: Partial<Store.Thread> & { id: number },
@@ -128,6 +139,7 @@ export namespace Testing {
     ...at,
     http,
     clock: clock(),
+    gate: Limit.gate(open),
   });
 
   export async function pages(
@@ -207,13 +219,11 @@ export namespace Testing {
         const topic = operand(narrow, "topic");
         const anchor = Number(url.searchParams.get("anchor"));
         const count = Number(url.searchParams.get("num_after"));
-        hits.push(`messages ${stream} ${topic ?? "*"} ${anchor}`);
+        hits.push(`messages ${stream} ${topic} ${anchor}`);
         const after = state.messages
           .filter(
             (m) =>
-              m.stream_id === stream &&
-              (topic === undefined || m.subject === topic) &&
-              m.id > anchor,
+              m.stream_id === stream && m.subject === topic && m.id > anchor,
           )
           .toSorted((a, b) => a.id - b.id);
         return Response.json({
@@ -226,12 +236,55 @@ export namespace Testing {
     return { url: server.url.origin, hits, stop: () => server.stop(true) };
   }
 
+  type Row = { updated_at: string; key?: string };
+
   export type Github = {
-    issues: { number: number; updated_at: string }[];
-    comments: { id: number; updated_at: string }[];
+    issues: (Row & { number: number })[];
+    comments: (Row & { id: number })[];
   };
 
-  export function github(state: Github): Fake {
+  export type Meter = {
+    clock: Clock.Source;
+    limit: number;
+    remaining: number;
+    reset: number;
+    window: number;
+    low: number;
+    times: number[];
+  };
+
+  export const meter = (
+    clock: Clock.Source,
+    quota: { limit: number; remaining: number; reset: number },
+  ): Meter => ({
+    clock,
+    ...quota,
+    window: 3_600_000,
+    low: quota.remaining,
+    times: [],
+  });
+
+  function spend(meter: Meter): Response | Record<string, string> {
+    const now = meter.clock.now();
+    meter.times.push(now);
+    if (now >= meter.reset) {
+      meter.remaining = meter.limit;
+      meter.reset = now + meter.window;
+    }
+    const refused = meter.remaining === 0;
+    meter.remaining -= refused ? 0 : 1;
+    meter.low = Math.min(meter.low, meter.remaining);
+    const headers = {
+      "x-ratelimit-limit": String(meter.limit),
+      "x-ratelimit-remaining": String(meter.remaining),
+      "x-ratelimit-reset": String(meter.reset / 1000),
+    };
+    return refused
+      ? Response.json({ message: "M" }, { status: 403, headers })
+      : headers;
+  }
+
+  export function github(state: Github, meter?: Meter): Fake {
     const hits: string[] = [];
     const server = Bun.serve({
       port: 0,
@@ -244,13 +297,18 @@ export namespace Testing {
         hits.push(
           `${comments ? "comments" : "issues"} ${since ?? "-"} ${page}`,
         );
-        const rows: { updated_at: string }[] = comments
+        const headers = meter === undefined ? {} : spend(meter);
+        if (headers instanceof Response) return headers;
+        const rows: Row[] = comments
           ? state.comments.toSorted((a, b) => a.id - b.id)
           : state.issues.toSorted((a, b) => a.number - b.number);
+        const key = (row: Row) => row.key ?? row.updated_at;
         const after = rows
-          .filter((row) => since === null || row.updated_at >= since)
-          .toSorted((a, b) => a.updated_at.localeCompare(b.updated_at));
-        return Response.json(after.slice((page - 1) * count, page * count));
+          .filter((row) => since === null || key(row) >= since)
+          .toSorted((a, b) => key(a).localeCompare(key(b)));
+        return Response.json(after.slice((page - 1) * count, page * count), {
+          headers,
+        });
       },
     });
     return { url: server.url.origin, hits, stop: () => server.stop(true) };

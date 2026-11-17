@@ -1,6 +1,7 @@
 import type { Clock } from "./clock";
 import { Fail } from "./fail";
 import type { Http } from "./http";
+import { Limit } from "./limit";
 import { Mark } from "./mark";
 import { Raw } from "./raw";
 import type { Source } from "./source";
@@ -15,23 +16,13 @@ export namespace Engine {
     clock: Clock.Source;
   };
 
-  export type Options = { budget: number; every: number };
+  export type Options = { budget: number };
 
-  export const defaults: Options = { budget: 200, every: 7 * 86_400_000 };
+  export const defaults: Options = { budget: 200 };
 
-  export type Plan = { op: Task.Op; until: number | null };
+  export type Page = { entries: number; bad: number; cursor: string | null };
 
-  export type Page = {
-    op: Task.Op;
-    entries: number;
-    bad: number;
-    cursor: string | null;
-  };
-
-  export type Events = {
-    plan?: (plan: Plan) => void;
-    page?: (page: Page) => void;
-  };
+  export type Events = { page?: (page: Page) => void };
 
   export type Counts = { pages: number; entries: number; bad: number };
 
@@ -40,7 +31,7 @@ export namespace Engine {
     | { end: "budget" }
     | { end: "waiting"; until: number };
 
-  export type Summary = { op: Task.Op } & Counts & End;
+  export type Summary = Counts & End;
 
   export type Rebuilt = { entries: number; bad: number };
 
@@ -48,56 +39,40 @@ export namespace Engine {
     threads: number;
     messages: number;
     bad: number;
-    tasks: Task.Tasks;
+    task: Task.State;
   };
-
-  export function plan(
-    tasks: Task.Tasks,
-    scans: boolean,
-    now: number,
-    every: number,
-  ): Plan {
-    const { cursor, done } = tasks.scan;
-    const due = cursor !== null || done === null || now - done >= every;
-    const op: Task.Op = scans && due ? "scan" : "tail";
-    const wait = tasks[op].wait;
-    return { op, until: wait !== null && wait > now ? wait : null };
-  }
 
   async function pump(
     d: Deps,
     o: Options,
     on: Events,
-    op: Task.Op,
-    cursor: string | null,
     counts: Counts,
   ): Promise<End> {
-    const fetch = (op === "scan" ? d.source.scan : undefined) ?? d.source.tail;
-    const ctx = { ...d.at, http: d.http, clock: d.clock };
-    for await (const page of fetch(ctx, cursor)) {
+    const ctx = {
+      ...d.at,
+      http: d.http,
+      clock: d.clock,
+      gate: Limit.gate(d.source.limit),
+    };
+    for await (const page of d.source.tail(ctx, Task.get(d.at).cursor)) {
       const normal = d.source.normalize(d.at, page.entries);
       d.at.db.transaction(() => {
         Raw.put(d.at, page.entries, normal.bad);
         Store.write(d.at, normal.rows);
         Mark.set(d.at, page.marks);
-        Task.set(d.at, op, { cursor: page.cursor });
+        Task.set(d.at, { cursor: page.cursor });
       })();
       counts.pages += 1;
       counts.entries += page.entries.length;
       counts.bad += normal.bad.length;
       on.page?.({
-        op,
         entries: page.entries.length,
         bad: normal.bad.length,
         cursor: page.cursor,
       });
       if (counts.pages >= o.budget) return { end: "budget" };
     }
-    Task.set(d.at, op, {
-      ...(op === "scan" ? { cursor: null } : {}),
-      wait: null,
-      done: d.clock.now(),
-    });
+    Task.set(d.at, { done: d.clock.now() });
     return { end: "done" };
   }
 
@@ -106,25 +81,16 @@ export namespace Engine {
     o: Options,
     on: Events = {},
   ): Promise<Summary> {
-    const tasks = Task.get(d.at);
-    const planned = plan(
-      tasks,
-      d.source.scan !== undefined,
-      d.clock.now(),
-      o.every,
-    );
-    on.plan?.(planned);
-    const { op, until } = planned;
+    const { bucket } = d.source.limit;
     const counts: Counts = { pages: 0, entries: 0, bad: 0 };
-    if (until !== null) return { op, ...counts, end: "waiting", until };
-    const end = await pump(d, o, on, op, tasks[op].cursor, counts).catch(
-      (error: unknown): End => {
-        if (!Fail.is(error, "throttled")) throw error;
-        Task.set(d.at, op, { wait: error.data.until });
-        return { end: "waiting", until: error.data.until };
-      },
-    );
-    return { op, ...counts, ...end };
+    const until = Limit.until(d.at.db, bucket, d.clock.now());
+    if (until !== null) return { ...counts, end: "waiting", until };
+    const end = await pump(d, o, on, counts).catch((error: unknown): End => {
+      if (!Fail.is(error, "throttled")) throw error;
+      Limit.hold(d.at.db, bucket, error.data.until);
+      return { end: "waiting", until: error.data.until };
+    });
+    return { ...counts, ...end };
   }
 
   export function rebuild(d: Pick<Deps, "at" | "source">): Rebuilt {
@@ -154,6 +120,6 @@ export namespace Engine {
     threads: count(at, "threads"),
     messages: count(at, "messages"),
     bad: Raw.bad(at).length,
-    tasks: Task.get(at),
+    task: Task.get(at),
   });
 }

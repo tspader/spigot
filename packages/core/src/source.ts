@@ -1,12 +1,12 @@
 import { z } from "zod";
-import type { Clock } from "./clock";
 import type { Http } from "./http";
+import type { Limit } from "./limit";
 import type { Mark } from "./mark";
 import type { Raw } from "./raw";
 import type { Store } from "./store";
 
 export namespace Source {
-  export type Ctx = Store.Scope & { http: Http.Options; clock: Clock.Source };
+  export type Ctx = Store.Scope & Http.Ctx;
 
   export type Page = {
     entries: Raw.Entry[];
@@ -19,8 +19,8 @@ export namespace Source {
   export type Normal = { rows: Store.Rows; bad: Raw.Bad[] };
 
   export type Source = {
+    limit: Limit.Rule;
     tail: Fetch;
-    scan?: Fetch;
     normalize: (at: Store.Scope, entries: Raw.Entry[]) => Normal;
   };
 

@@ -2,10 +2,9 @@ import { z } from "zod";
 import { Fail } from "../fail";
 import { Http } from "../http";
 import type { Raw } from "../raw";
-import type { Source } from "../source";
 
 export namespace Api {
-  export type Ctx = Pick<Source.Ctx, "http" | "clock">;
+  export type Ctx = Http.Ctx;
 
   export type At = { api: string; repo: string; token?: string };
 
@@ -40,7 +39,7 @@ export namespace Api {
 
   export type Query = { since: string | null; page: number; count: number };
 
-  export type Batch = { entries: Raw.Entry[]; last: string | null };
+  export type Batch = { entries: Raw.Entry[]; top: string | null };
 
   const headers = (at: At): Record<string, string> => ({
     accept: "application/vnd.github+json",
@@ -71,9 +70,7 @@ export namespace Api {
       const url = `${at.api}/repos/${at.repo}${l.route}?${params}`;
       const result = z
         .array(l.row)
-        .safeParse(
-          await Http.json(ctx.clock, ctx.http, { url, headers: headers(at) }),
-        );
+        .safeParse(await Http.json(ctx, { url, headers: headers(at) }));
       if (!result.success)
         throw new Fail.Error("bad-response", {
           url,
@@ -85,7 +82,11 @@ export namespace Api {
           id: l.id(body),
           body,
         })),
-        last: result.data.at(-1)?.updated_at ?? null,
+        top: result.data.reduce<string | null>(
+          (top, row) =>
+            top === null || row.updated_at > top ? row.updated_at : top,
+          null,
+        ),
       };
     };
 

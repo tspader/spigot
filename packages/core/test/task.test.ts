@@ -4,43 +4,37 @@ import { Testing } from "./testing";
 
 type Test = {
   name: string;
-  sets: [Task.Op, Partial<Task.State>][];
-  other?: [Task.Op, Partial<Task.State>][];
-  expect: Task.Tasks;
+  sets: Partial<Task.State>[];
+  other?: Partial<Task.State>[];
+  expect: Task.State;
 };
 
-const idle: Task.State = { cursor: null, wait: null, done: null };
+const idle: Task.State = { cursor: null, done: null };
 
 const tests: Test[] = [
-  { name: "nothing has run", sets: [], expect: { tail: idle, scan: idle } },
+  { name: "nothing has run", sets: [], expect: idle },
   {
-    name: "a patch touches only its fields and its op",
-    sets: [
-      ["tail", { cursor: "A", done: 1 }],
-      ["tail", { wait: 2 }],
-    ],
-    expect: { tail: { cursor: "A", wait: 2, done: 1 }, scan: idle },
+    name: "a patch touches only its fields",
+    sets: [{ cursor: "A" }, { done: 1 }],
+    expect: { cursor: "A", done: 1 },
   },
   {
     name: "a field can be cleared",
-    sets: [
-      ["scan", { cursor: "A" }],
-      ["scan", { cursor: null }],
-    ],
-    expect: { tail: idle, scan: idle },
+    sets: [{ cursor: "A" }, { cursor: null }],
+    expect: idle,
   },
   {
-    name: "another source's tasks stay out",
-    sets: [["tail", { cursor: "A" }]],
-    other: [["tail", { cursor: "B", done: 1 }]],
-    expect: { tail: { ...idle, cursor: "A" }, scan: idle },
+    name: "another source's task stays out",
+    sets: [{ cursor: "A" }],
+    other: [{ cursor: "B", done: 1 }],
+    expect: { ...idle, cursor: "A" },
   },
 ];
 
 Testing.each("Task.set", tests, (it) => {
   const at = Testing.scope();
   const other = Testing.scope({}, "b", at.db);
-  for (const [op, patch] of it.sets) Task.set(at, op, patch);
-  for (const [op, patch] of it.other ?? []) Task.set(other, op, patch);
+  for (const patch of it.sets) Task.set(at, patch);
+  for (const patch of it.other ?? []) Task.set(other, patch);
   expect(Task.get(at)).toEqual(it.expect);
 });

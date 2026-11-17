@@ -1,10 +1,9 @@
 import { z } from "zod";
 import { Fail } from "../fail";
 import { Http } from "../http";
-import type { Source } from "../source";
 
 export namespace Api {
-  export type Ctx = Pick<Source.Ctx, "http" | "clock">;
+  export type Ctx = Http.Ctx;
 
   export const Conversation = z.object({
     id: z.string(),
@@ -26,9 +25,7 @@ export namespace Api {
   export type Message = z.infer<typeof Message>;
 
   async function get<T>(ctx: Ctx, url: string, schema: z.ZodType<T>) {
-    const result = schema.safeParse(
-      await Http.json(ctx.clock, ctx.http, { url }),
-    );
+    const result = schema.safeParse(await Http.json(ctx, { url }));
     if (result.success) return result.data;
     throw new Fail.Error("bad-response", {
       url,

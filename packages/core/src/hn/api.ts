@@ -1,10 +1,10 @@
 import { z } from "zod";
+import type { Http } from "../http";
 import type { Raw } from "../raw";
-import type { Source } from "../source";
 import { todo } from "../todo";
 
 export namespace Api {
-  export type Ctx = Pick<Source.Ctx, "http" | "clock">;
+  export type Ctx = Http.Ctx;
 
   export const Item = z.object({
     id: z.number().int(),

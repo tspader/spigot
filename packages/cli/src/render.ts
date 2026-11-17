@@ -38,8 +38,7 @@ export namespace Render {
 
   export const synced = (source: string, s: Engine.Summary): string =>
     [
-      `${source}: ${s.op}`,
-      count(s.pages, "page", "pages"),
+      `${source}: ${count(s.pages, "page", "pages")}`,
       count(s.entries, "entry", "entries"),
       ...(s.bad === 0 ? [] : [`${s.bad} unreadable`]),
       ...ended(s),

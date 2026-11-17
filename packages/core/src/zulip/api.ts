@@ -2,10 +2,9 @@ import { z } from "zod";
 import { Fail } from "../fail";
 import { Http } from "../http";
 import type { Raw } from "../raw";
-import type { Source } from "../source";
 
 export namespace Api {
-  export type Ctx = Pick<Source.Ctx, "http" | "clock">;
+  export type Ctx = Http.Ctx;
 
   export type At = { site: string; email?: string; key?: string };
 
@@ -40,7 +39,7 @@ export namespace Api {
 
   export type Query = {
     stream: number;
-    topic?: string;
+    topic: string;
     anchor: number;
     count: number;
   };
@@ -60,7 +59,7 @@ export namespace Api {
   ): Promise<T> {
     const url = `${at.site}/api/v1${route}`;
     const result = schema.safeParse(
-      await Http.json(ctx.clock, ctx.http, { url, headers: headers(at) }),
+      await Http.json(ctx, { url, headers: headers(at) }),
     );
     if (result.success) return result.data;
     throw new Fail.Error("bad-response", {
@@ -108,9 +107,7 @@ export namespace Api {
   const narrow = (q: Query) =>
     JSON.stringify([
       { operator: "channel", operand: q.stream },
-      ...(q.topic === undefined
-        ? []
-        : [{ operator: "topic", operand: q.topic }]),
+      { operator: "topic", operand: q.topic },
     ]);
 
   export async function messages(ctx: Ctx, at: At, q: Query): Promise<Batch> {
