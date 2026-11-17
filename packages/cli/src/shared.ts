@@ -88,6 +88,30 @@ export namespace Shared {
     );
   }
 
+  // A provider's own commands read the one source it runs, or the one named.
+  export function pick(
+    config: Config,
+    provider: string,
+    name?: string,
+  ): Config.Source {
+    if (name !== undefined) {
+      const found = Config.source(config, name);
+      if (found.provider.name === provider) return found;
+      throw new Error(
+        `${name} runs the ${found.provider.name} provider, not ${provider}`,
+      );
+    }
+    const all = Object.values(config.sources).filter(
+      (s) => s.provider.name === provider,
+    );
+    if (all.length === 1) return all[0]!;
+    throw new Error(
+      all.length === 0
+        ? `no source in the config runs the ${provider} provider`
+        : `${all.length} sources in the config run the ${provider} provider (${all.map((s) => s.name).join(", ")}); pick one with --source`,
+    );
+  }
+
   export const link =
     (config: Config): Render.Link =>
     (source, at) => {

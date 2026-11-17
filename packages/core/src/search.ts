@@ -92,7 +92,7 @@ export namespace Search {
     }
   }
 
-  function check(db: Database, table: string, match: string): void {
+  export function check(db: Database, table: string, match: string): void {
     const reason = fault(() =>
       db
         .query(`select rowid from ${table} where ${table} match ? limit 1`)
@@ -112,7 +112,7 @@ export namespace Search {
       ? null
       : JSON.stringify(sources.map((name) => Store.find(db, name).source));
 
-  const snip = (table: string, column: number) =>
+  export const snip = (table: string, column: number) =>
     `select snippet(${table}, ${column}, '${mark.open}', '${mark.close}', '…', ${tokens}) as snippet
      from ${table} where ${table} match $match and rowid = $key`;
 
@@ -221,7 +221,7 @@ export namespace Search {
   // filter it: probing the index by rowid instead would make bm25 reread the
   // term's whole doclist for every message. The + keeps the planner from
   // turning the filter into those probes.
-  const within = `and +messages_fts.rowid in
+  export const within = `and +messages_fts.rowid in
     (select key from messages where source = $source and thread = $thread)`;
 
   function held(db: Database, source: number, thread: Store.Id): boolean {

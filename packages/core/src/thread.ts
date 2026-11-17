@@ -20,7 +20,11 @@ export namespace Thread {
     text: string | null;
   };
 
-  export type Node = { post: Post; children: Node[]; size: number };
+  export type Node<P extends Post = Post> = {
+    post: P;
+    children: Node<P>[];
+    size: number;
+  };
 
   export type At = { thread: Store.Id } | { message: Store.Id };
 
@@ -39,27 +43,30 @@ export namespace Thread {
 
   export const defaults: Options = { limit: 50, depth: 3 };
 
-  export type Row = {
-    post: Post;
+  export type Row<P extends Post = Post> = {
+    post: P;
     depth: number;
     replies: number;
     folded: number;
   };
 
-  export type Window = {
+  export type Page<P extends Post = Post> = {
+    replies: number;
+    rows: Row<P>[];
+    offset: number;
+    total: number;
+    next: Store.Id | null;
+  };
+
+  export type Window = Page & {
     thread: Store.Id | null;
     head: Head | null;
     path: Post[];
     focus: Post | null;
-    replies: number;
-    rows: Row[];
-    offset: number;
-    total: number;
-    next: Store.Id | null;
     flat: boolean;
   };
 
-  type Line = Post & { thread: Store.Id | null };
+  export type Line = Post & { thread: Store.Id | null };
 
   type Key = { source: number; id: Store.Id };
 
@@ -126,7 +133,7 @@ export namespace Thread {
               ? -1
               : 1;
 
-  const compare = (a: Post, b: Post) =>
+  export const compare = (a: Post, b: Post) =>
     order(a.time, b.time) || order(a.id, b.id);
 
   const strip = ({ thread: _, ...post }: Line): Post => post;
@@ -137,20 +144,24 @@ export namespace Thread {
     size: 0,
   });
 
-  function grow(lines: Line[]): (line: Line) => Node {
+  export function grow<L extends Line, P extends Post>(
+    lines: L[],
+    post: (line: L) => P,
+    sort: (parent: L) => (a: L, b: L) => number,
+  ): (line: L) => Node<P> {
     const kids = Map.groupBy(
       lines.filter((line) => line.parent !== null),
       (line) => line.parent!,
     );
     const seen = new Set<Store.Id>();
-    const node = (line: Line): Node => {
+    const node = (line: L): Node<P> => {
       seen.add(line.id);
       const children = (kids.get(line.id) ?? [])
         .filter((kid) => !seen.has(kid.id))
-        .toSorted(compare)
+        .toSorted(sort(line))
         .map(node);
       return {
-        post: strip(line),
+        post: post(line),
         children,
         size: children.reduce((n, child) => n + 1 + child.size, 0),
       };
@@ -158,15 +169,16 @@ export namespace Thread {
     return node;
   }
 
-  function lineage(
-    lines: Map<Store.Id, Line>,
-    line: Line,
-    seen: Set<Store.Id>,
-  ): Post[] {
+  export function lineage<L extends Line, P extends Post>(
+    lines: Map<Store.Id, L>,
+    line: L,
+    post: (line: L) => P,
+    seen: Set<Store.Id> = new Set([line.id]),
+  ): P[] {
     const parent = line.parent === null ? undefined : lines.get(line.parent);
     if (parent === undefined || seen.has(parent.id)) return [];
     seen.add(parent.id);
-    return [...lineage(lines, parent, seen), strip(parent)];
+    return [...lineage(lines, parent, post, seen), post(parent)];
   }
 
   const first = (lines: Line[]): number | null =>
@@ -191,7 +203,7 @@ export namespace Thread {
       id,
     });
     const held = new Set(lines.map((line) => line.id));
-    const node = grow(lines);
+    const node = grow(lines, strip, () => compare);
     return {
       thread: id,
       head: dated(head, lines),
@@ -219,12 +231,12 @@ export namespace Thread {
       path: lineage(
         new Map(lines.map((line) => [line.id, line])),
         focus,
-        new Set([id]),
+        strip,
       ),
       focus: strip(focus),
       replies: chat
         ? sorted.slice(here + 1).map(leaf)
-        : grow(lines)(focus).children,
+        : grow(lines, strip, () => compare)(focus).children,
       flat: chat,
     };
   }
@@ -232,7 +244,11 @@ export namespace Thread {
   export const load = (at: Store.Scope, to: At): Tree =>
     "thread" in to ? whole(at, to.thread) : around(at, to.message);
 
-  function flatten(nodes: Node[], depth: number, max: number): Row[] {
+  function flatten<P extends Post>(
+    nodes: Node<P>[],
+    depth: number,
+    max: number,
+  ): Row<P>[] {
     return nodes.flatMap((node) => {
       const folded = max > 0 && depth >= max ? node.size : 0;
       const row = { post: node.post, depth, replies: node.size, folded };
@@ -242,8 +258,8 @@ export namespace Thread {
     });
   }
 
-  export function window(tree: Tree, o: Options): Window {
-    const stream = flatten(tree.replies, 1, o.depth);
+  export function page<P extends Post>(nodes: Node<P>[], o: Options): Page<P> {
+    const stream = flatten(nodes, 1, o.depth);
     const at =
       o.after === undefined
         ? -1
@@ -254,16 +270,20 @@ export namespace Thread {
     const offset = at + 1;
     const rows = stream.slice(offset, offset + o.limit);
     return {
-      thread: tree.thread,
-      head: tree.head,
-      path: tree.path,
-      focus: tree.focus,
-      replies: tree.replies.reduce((n, node) => n + 1 + node.size, 0),
+      replies: nodes.reduce((n, node) => n + 1 + node.size, 0),
       rows,
       offset,
       total: stream.length,
       next: offset + rows.length < stream.length ? rows.at(-1)!.post.id : null,
-      flat: tree.flat,
     };
   }
+
+  export const window = (tree: Tree, o: Options): Window => ({
+    thread: tree.thread,
+    head: tree.head,
+    path: tree.path,
+    focus: tree.focus,
+    ...page(tree.replies, o),
+    flat: tree.flat,
+  });
 }
