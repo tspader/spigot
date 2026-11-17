@@ -3,8 +3,6 @@ import { Fail } from "./fail";
 import { todo } from "./todo";
 
 export namespace Search {
-  export type Target = { name: string; db: Database };
-
   export type Head = {
     source: string;
     id: number;
@@ -46,6 +44,7 @@ export namespace Search {
     since?: number;
     gone: boolean;
     bots: boolean;
+    sources?: string[];
   };
 
   export type ThreadOptions = Filter & { sort: "top" | "new"; min: number };
@@ -86,9 +85,7 @@ export namespace Search {
       )
       .join("");
 
-  export const threads = (targets: Target[], o: ThreadOptions): Threads =>
-    todo();
+  export const threads = (db: Database, o: ThreadOptions): Threads => todo();
 
-  export const messages = (targets: Target[], o: MessageOptions): Messages =>
-    todo();
+  export const messages = (db: Database, o: MessageOptions): Messages => todo();
 }

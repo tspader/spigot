@@ -60,16 +60,18 @@ export namespace Read {
     handler: (argv) =>
       Shared.guard(async () => {
         const a = Shared.parse(Args, argv);
-        Config.source(d.config, a.ref.source);
-        const db = Store.read(Config.db(d.config, a.ref.source));
+        const db = Store.read(Config.db(d.config));
         const window = Promise.resolve()
           .then(() =>
-            Thread.window(Thread.load(db, at(a.ref.id)), {
-              limit: a.limit,
-              depth: a.depth,
-              after: a.after,
-              gone: a.gone,
-            }),
+            Thread.window(
+              Thread.load(Store.find(db, a.ref.source), at(a.ref.id)),
+              {
+                limit: a.limit,
+                depth: a.depth,
+                after: a.after,
+                gone: a.gone,
+              },
+            ),
           )
           .finally(() => db.close());
         consola.log(Render.thread(a.ref.source, await window, a));

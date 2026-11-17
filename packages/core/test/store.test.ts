@@ -95,9 +95,9 @@ const writes: Write[] = [
 ];
 
 Testing.each("Store.write", writes, (it) => {
-  const db = Store.open(":memory:");
-  for (const rows of it.writes) Store.write(db, Testing.rows(rows));
-  expect(Testing.dump(db)).toEqual(Testing.rows(it.expect));
+  const at = Testing.scope();
+  for (const rows of it.writes) Store.write(at, Testing.rows(rows));
+  expect(Testing.dump(at)).toEqual(Testing.rows(it.expect));
 });
 
 type Change = { name: string; again: Partial<Store.Rows>; expect: boolean };
@@ -114,11 +114,11 @@ const changes: Change[] = [
 ];
 
 Testing.each("Store.write changes", changes, (it) => {
-  const db = Testing.db(full);
+  const at = Testing.scope(full);
   const total = () =>
-    db.query<{ n: number }, []>("select total_changes() as n").get()!.n;
+    at.db.query<{ n: number }, []>("select total_changes() as n").get()!.n;
   const before = total();
-  Store.write(db, Testing.rows(it.again));
+  Store.write(at, Testing.rows(it.again));
   expect(total() > before).toBe(it.expect);
 });
 
@@ -126,7 +126,8 @@ type Fts = {
   name: string;
   before: Partial<Store.Rows>;
   after?: Partial<Store.Rows>;
-  table: "threads_fts" | "messages_fts";
+  other?: Partial<Store.Rows>;
+  table: "threads" | "messages";
   query: string;
   expect: number[];
 };
@@ -142,28 +143,28 @@ const searches: Fts[] = [
         thread({ id: 2, title: "B" }),
       ],
     },
-    table: "threads_fts",
+    table: "threads",
     query: "rust",
     expect: [1],
   },
   {
     name: "thread text",
     before: { threads: [thread({ id: 1, text: "Rust A" })] },
-    table: "threads_fts",
+    table: "threads",
     query: "rust",
     expect: [1],
   },
   {
     name: "thread links",
     before: { threads: [thread({ id: 1, link: "https://rust.example" })] },
-    table: "threads_fts",
+    table: "threads",
     query: "rust",
     expect: [1],
   },
   {
     name: "messages are stemmed",
     before: { messages: [text(2, "it keeps leaking")] },
-    table: "messages_fts",
+    table: "messages",
     query: "leak",
     expect: [2],
   },
@@ -175,14 +176,14 @@ const searches: Fts[] = [
         thread({ id: 2, title: "C A" }),
       ],
     },
-    table: "threads_fts",
+    table: "threads",
     query: '"c++"',
     expect: [1],
   },
   {
     name: "messages stay out of threads",
     before: { messages: [text(2, "E")] },
-    table: "threads_fts",
+    table: "threads",
     query: "E",
     expect: [],
   },
@@ -190,7 +191,7 @@ const searches: Fts[] = [
     name: "a rewrite replaces the old text",
     before: { messages: [text(2, "G")] },
     after: { messages: [text(2, "H")] },
-    table: "messages_fts",
+    table: "messages",
     query: "G OR H",
     expect: [2],
   },
@@ -198,7 +199,7 @@ const searches: Fts[] = [
     name: "a rewrite drops the old terms",
     before: { messages: [text(2, "G")] },
     after: { messages: [text(2, "H")] },
-    table: "messages_fts",
+    table: "messages",
     query: "G",
     expect: [],
   },
@@ -206,85 +207,36 @@ const searches: Fts[] = [
     name: "a rewrite that keeps the text keeps it findable",
     before: { threads: [thread({ id: 1, title: "G", score: 1 })] },
     after: { threads: [thread({ id: 1, title: "G", score: 2 })] },
-    table: "threads_fts",
+    table: "threads",
     query: "G",
+    expect: [1],
+  },
+  {
+    name: "another source's row with the same id is indexed apart",
+    before: { threads: [thread({ id: 1, title: "G" })] },
+    other: { threads: [thread({ id: 1, title: "H" })] },
+    table: "threads",
+    query: "G OR H",
     expect: [1],
   },
 ];
 
 Testing.each("Store.write search", searches, (it) => {
-  const db = Testing.db(it.before);
-  if (it.after !== undefined) Store.write(db, Testing.rows(it.after));
+  const at = Testing.scope(it.before);
+  if (it.after !== undefined) Store.write(at, Testing.rows(it.after));
+  if (it.other !== undefined) Testing.scope(it.other, "b", at.db);
   for (const table of ["threads_fts", "messages_fts"])
-    db.exec(
+    at.db.exec(
       `insert into ${table}(${table}, rank) values ('integrity-check', 1)`,
     );
-  const ids = db
-    .query<{ id: number }, [string]>(
-      `select rowid as id from ${it.table} where ${it.table} match ? order by rowid`,
+  const ids = at.db
+    .query<{ id: number }, [string, number]>(
+      `select t.id from ${it.table}_fts f join ${it.table} t on t.key = f.rowid
+       where ${it.table}_fts match ? and t.source = ? order by t.id`,
     )
-    .all(it.query)
+    .all(it.query, at.source)
     .map((r) => r.id);
   expect(ids).toEqual(it.expect);
-});
-
-type Sweep = {
-  name: string;
-  rows: Partial<Store.Rows>;
-  marks: Partial<Store.Rows>[];
-  sweeps: number;
-  expect: { swept: number; threads: number[]; messages: number[] };
-};
-
-const pair: Store.Rows = Testing.rows({
-  threads: [thread({ id: 1 }), thread({ id: 2 })],
-  messages: [message({ id: 1 }), message({ id: 2 })],
-});
-
-const sweeps: Sweep[] = [
-  {
-    name: "unmarked rows are flagged gone",
-    rows: pair,
-    marks: [{ threads: [thread({ id: 1 })], messages: [message({ id: 2 })] }],
-    sweeps: 1,
-    expect: { swept: 2, threads: [2], messages: [1] },
-  },
-  {
-    name: "marks add up across calls",
-    rows: pair,
-    marks: [{ threads: pair.threads }, { messages: pair.messages }],
-    sweeps: 1,
-    expect: { swept: 0, threads: [], messages: [] },
-  },
-  {
-    name: "a sweep forgets its marks",
-    rows: pair,
-    marks: [pair],
-    sweeps: 2,
-    expect: { swept: 4, threads: [1, 2], messages: [1, 2] },
-  },
-  {
-    name: "rows already gone are not counted again",
-    rows: { messages: [message({ id: 1, gone: 1 })] },
-    marks: [],
-    sweeps: 1,
-    expect: { swept: 0, threads: [], messages: [1] },
-  },
-];
-
-const gone = (rows: { id: number; gone: number }[]) =>
-  rows.filter((r) => r.gone === 1).map((r) => r.id);
-
-Testing.each("Store.sweep", sweeps, (it) => {
-  const db = Testing.db(it.rows);
-  for (const rows of it.marks) Store.mark(db, Testing.rows(rows));
-  const swept = Array.from({ length: it.sweeps }, () => Store.sweep(db));
-  const after = Testing.dump(db);
-  expect({
-    swept: swept.at(-1),
-    threads: gone(after.threads),
-    messages: gone(after.messages),
-  }).toEqual(it.expect);
 });
 
 type Clear = { name: string; rows: Partial<Store.Rows> };
@@ -292,7 +244,85 @@ type Clear = { name: string; rows: Partial<Store.Rows> };
 const clears: Clear[] = [{ name: "every derived row is dropped", rows: full }];
 
 Testing.each("Store.clear", clears, (it) => {
-  const db = Testing.db(it.rows);
-  Store.clear(db);
-  expect(Testing.dump(db)).toEqual(Testing.rows());
+  const at = Testing.scope(it.rows);
+  Store.clear(at);
+  expect(Testing.dump(at)).toEqual(Testing.rows());
+});
+
+type Apart = {
+  name: string;
+  act: "write" | "clear";
+  expect: { a: Partial<Store.Rows>; b: Partial<Store.Rows> };
+};
+
+const mine: Store.Rows = Testing.rows({
+  threads: [thread({ id: 1, title: "A" })],
+  messages: [message({ id: 1, thread: 1 })],
+});
+
+const theirs: Store.Rows = Testing.rows({
+  threads: [thread({ id: 1, title: "B" })],
+  messages: [message({ id: 1, thread: 1 })],
+});
+
+const acts = {
+  write: () => {},
+  clear: Store.clear,
+};
+
+const aparts: Apart[] = [
+  {
+    name: "the same ids hold different rows in two sources",
+    act: "write",
+    expect: { a: mine, b: theirs },
+  },
+  {
+    name: "a clear drops only its own source",
+    act: "clear",
+    expect: { a: {}, b: theirs },
+  },
+];
+
+Testing.each("Store sources", aparts, (it) => {
+  const a = Testing.scope(mine);
+  const b = Testing.scope(theirs, "b", a.db);
+  acts[it.act](a);
+  expect({ a: Testing.dump(a), b: Testing.dump(b) }).toEqual({
+    a: Testing.rows(it.expect.a),
+    b: Testing.rows(it.expect.b),
+  });
+});
+
+type Found = {
+  name: string;
+  enrolled: string[];
+  find: string;
+  expect: { names?: string[]; error?: Fail.Kind };
+};
+
+const founds: Found[] = [
+  {
+    name: "sources are listed in the order they enrolled",
+    enrolled: ["b", "a", "b"],
+    find: "a",
+    expect: { names: ["b", "a"] },
+  },
+  {
+    name: "a source that never enrolled",
+    enrolled: ["a"],
+    find: "b",
+    expect: { error: "unsynced" },
+  },
+];
+
+Testing.each("Store.find", founds, async (it) => {
+  const db = Store.open(":memory:");
+  for (const name of it.enrolled) Store.enroll(db, name);
+  const { error } = await Testing.outcome(
+    () => Store.find(db, it.find),
+    Fail.Error,
+  );
+  expect(error?.kind).toBe(it.expect.error);
+  if (it.expect.names !== undefined)
+    expect(Store.sources(db).map((s) => s.name)).toEqual(it.expect.names);
 });

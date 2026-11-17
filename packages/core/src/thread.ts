@@ -1,4 +1,4 @@
-import type { Database } from "bun:sqlite";
+import type { Store } from "./store";
 import { todo } from "./todo";
 
 export namespace Thread {
@@ -63,7 +63,7 @@ export namespace Thread {
     gone: number;
   };
 
-  export const load = (db: Database, at: At): Tree => todo();
+  export const load = (scope: Store.Scope, at: At): Tree => todo();
 
   export const window = (tree: Tree, o: Options): Window => todo();
 }

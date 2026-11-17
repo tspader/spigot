@@ -1,11 +1,11 @@
 import { expect } from "bun:test";
-import { Store } from "../src/store";
 import { Task } from "../src/task";
 import { Testing } from "./testing";
 
 type Test = {
   name: string;
   sets: [Task.Op, Partial<Task.State>][];
+  other?: [Task.Op, Partial<Task.State>][];
   expect: Task.Tasks;
 };
 
@@ -29,10 +29,18 @@ const tests: Test[] = [
     ],
     expect: { tail: idle, scan: idle },
   },
+  {
+    name: "another source's tasks stay out",
+    sets: [["tail", { cursor: "A" }]],
+    other: [["tail", { cursor: "B", done: 1 }]],
+    expect: { tail: { ...idle, cursor: "A" }, scan: idle },
+  },
 ];
 
 Testing.each("Task.set", tests, (it) => {
-  const db = Store.open(":memory:");
-  for (const [op, patch] of it.sets) Task.set(db, op, patch);
-  expect(Task.get(db)).toEqual(it.expect);
+  const at = Testing.scope();
+  const other = Testing.scope({}, "b", at.db);
+  for (const [op, patch] of it.sets) Task.set(at, op, patch);
+  for (const [op, patch] of it.other ?? []) Task.set(other, op, patch);
+  expect(Task.get(at)).toEqual(it.expect);
 });

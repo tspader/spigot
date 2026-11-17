@@ -94,7 +94,7 @@ Testing.each("spigot", tests, async (it) => {
   const code = process.exitCode;
   process.exitCode = undefined;
   expect(code).toBeUndefined();
-  const db = Store.read(Config.db(config, "z"));
-  expect(Core.ids(db, "messages")).toEqual(it.expect.messages);
+  const db = Store.read(Config.db(config));
+  expect(Core.ids(Store.find(db, "z"), "messages")).toEqual(it.expect.messages);
   db.close();
 });

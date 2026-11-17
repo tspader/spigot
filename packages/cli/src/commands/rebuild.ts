@@ -24,9 +24,9 @@ export namespace Rebuild {
       Shared.guard(async () => {
         const a = Shared.parse(Args, argv);
         const source = Sources.open(Config.source(d.config, a.source));
-        const db = Store.open(Config.db(d.config, a.source));
+        const db = Store.open(Config.db(d.config));
         const rebuilt = Promise.resolve()
-          .then(() => Engine.rebuild({ db, source }))
+          .then(() => Engine.rebuild({ at: Store.find(db, a.source), source }))
           .finally(() => db.close());
         const { entries, bad } = await rebuilt;
         consola.success(

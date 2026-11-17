@@ -1,11 +1,8 @@
-import fs from "fs";
 import { cols, defaultTheme as t } from "@spader/zargs";
 import type { Clock } from "@spigot/core/clock";
-import type { Search } from "@spigot/core/search";
-import { Store } from "@spigot/core/store";
 import { consola } from "consola";
 import { z } from "zod";
-import { Config } from "./config";
+import type { Config } from "./config";
 
 export namespace Shared {
   export type Deps = { config: Config; clock: Clock.Source; tty: boolean };
@@ -49,19 +46,4 @@ export namespace Shared {
   export const Names = z
     .string()
     .transform((text) => text.split(",").map((name) => name.trim()));
-
-  export const synced = (config: Config): string[] =>
-    Object.keys(config.sources).filter((name) =>
-      fs.existsSync(Config.db(config, name)),
-    );
-
-  export const targets = (config: Config, names: string[]): Search.Target[] =>
-    names.map((name) => {
-      Config.source(config, name);
-      return { name, db: Store.read(Config.db(config, name)) };
-    });
-
-  export const close = (targets: Search.Target[]): void => {
-    for (const target of targets) target.db.close();
-  };
 }

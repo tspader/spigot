@@ -71,8 +71,8 @@ export namespace Config {
     });
   }
 
-  export const db = (config: Config, name: string): string =>
-    path.join(config.dir, `${name}.sqlite`);
+  export const db = (config: Config): string =>
+    path.join(config.dir, "spigot.sqlite");
 
   export function source(config: Config, name: string): Sources.Config {
     const found = config.sources[name];

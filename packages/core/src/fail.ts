@@ -1,6 +1,7 @@
 export namespace Fail {
   export type Data = {
     "no-db": { file: string };
+    unsynced: { source: string };
     "not-found": { what: "thread" | "message"; id: number };
     "not-in-thread": { id: number };
     "bad-query": { query: string; reason: string };
@@ -13,6 +14,7 @@ export namespace Fail {
 
   const messages: { [K in Kind]: (data: Data[K]) => string } = {
     "no-db": (d) => `no database at ${d.file}`,
+    unsynced: (d) => `nothing has been synced for ${d.source}`,
     "not-found": (d) => `no ${d.what} ${d.id}`,
     "not-in-thread": (d) =>
       `${d.id} is not a visible reply here with these options`,

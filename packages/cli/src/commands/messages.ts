@@ -1,7 +1,9 @@
 import type { Command } from "@spader/zargs";
 import { Search } from "@spigot/core/search";
+import { Store } from "@spigot/core/store";
 import { consola } from "consola";
 import { z } from "zod";
+import { Config } from "../config";
 import { Render } from "../render";
 import { Shared } from "../shared";
 
@@ -77,20 +79,16 @@ export namespace Messages {
           sort: a.sort,
           gone: a.gone,
           bots: a.bots,
+          sources: a.in,
           in:
             a.thread === undefined
               ? undefined
               : { source: a.thread.source, thread: a.thread.id },
         };
-        const targets = Shared.targets(
-          d.config,
-          a.thread === undefined
-            ? (a.in ?? Shared.synced(d.config))
-            : [a.thread.source],
-        );
+        const db = Store.read(Config.db(d.config));
         const result = Promise.resolve()
-          .then(() => Search.messages(targets, o))
-          .finally(() => Shared.close(targets));
+          .then(() => Search.messages(db, o))
+          .finally(() => db.close());
         consola.log(Render.messages(await result, o));
       }),
   });

@@ -1,6 +1,5 @@
 import { expect } from "bun:test";
 import { Raw } from "../src/raw";
-import { Store } from "../src/store";
 import { Testing } from "./testing";
 
 type Put = { entries: Raw.Entry[]; bad?: Raw.Bad[] };
@@ -8,6 +7,7 @@ type Put = { entries: Raw.Entry[]; bad?: Raw.Bad[] };
 type Test = {
   name: string;
   puts: Put[];
+  other?: Put[];
   size?: number;
   expect: { pages: Raw.Entry[][]; bad?: Raw.Bad[] };
 };
@@ -56,11 +56,24 @@ const tests: Test[] = [
     ],
     expect: { pages: [[entry("A", 1)]] },
   },
+  {
+    name: "another source's entries stay out",
+    puts: [{ entries: [entry("A", 1, 1)] }],
+    other: [
+      {
+        entries: [entry("A", 1, 2), entry("A", 2)],
+        bad: [{ kind: "A", id: 2, reason: "R" }],
+      },
+    ],
+    expect: { pages: [[entry("A", 1, 1)]] },
+  },
 ];
 
 Testing.each("Raw.put", tests, (it) => {
-  const db = Store.open(":memory:");
-  for (const put of it.puts) Raw.put(db, put.entries, put.bad ?? []);
-  expect([...Raw.pages(db, it.size ?? 10)]).toEqual(it.expect.pages);
-  expect(Raw.bad(db)).toEqual(it.expect.bad ?? []);
+  const at = Testing.scope();
+  const other = Testing.scope({}, "b", at.db);
+  for (const put of it.puts) Raw.put(at, put.entries, put.bad ?? []);
+  for (const put of it.other ?? []) Raw.put(other, put.entries, put.bad ?? []);
+  expect([...Raw.pages(at, it.size ?? 10)]).toEqual(it.expect.pages);
+  expect(Raw.bad(at)).toEqual(it.expect.bad ?? []);
 });

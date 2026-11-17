@@ -1,5 +1,7 @@
 import { expect } from "bun:test";
+import { Mark } from "../src/mark";
 import type { Raw } from "../src/raw";
+import type { Source } from "../src/source";
 import type { Store } from "../src/store";
 import type { Api } from "../src/zulip/api";
 import { Zulip } from "../src/zulip/zulip";
@@ -43,34 +45,34 @@ type Plan = {
 
 const plans: Plan[] = [
   {
-    name: "an unknown topic is wanted whole",
+    name: "an unmarked topic is wanted whole",
     topics: [{ name: "A", max_id: 2 }],
     held: [],
-    expect: [{ topic: "A", anchor: 0 }],
+    expect: [{ topic: "A", anchor: 0, upto: 2 }],
   },
   {
-    name: "a topic with newer messages is wanted after the last one held",
+    name: "a topic past its mark is wanted after the mark",
     topics: [{ name: "A", max_id: 5 }],
     held: [["A", 2]],
-    expect: [{ topic: "A", anchor: 2 }],
+    expect: [{ topic: "A", anchor: 2, upto: 5 }],
   },
   {
-    name: "a topic that is up to date is not wanted",
+    name: "a topic at its mark is not wanted",
     topics: [{ name: "A", max_id: 2 }],
     held: [["A", 2]],
     expect: [],
   },
   {
-    name: "a resolved topic continues its thread under the new name",
+    name: "a resolved topic continues from its mark under the new name",
     topics: [{ name: "✔ A", max_id: 5 }],
     held: [["A", 2]],
-    expect: [{ topic: "✔ A", anchor: 2 }],
+    expect: [{ topic: "✔ A", anchor: 2, upto: 5 }],
   },
   {
     name: "a renamed topic is wanted whole",
     topics: [{ name: "B", max_id: 2 }],
     held: [["A", 2]],
-    expect: [{ topic: "B", anchor: 0 }],
+    expect: [{ topic: "B", anchor: 0, upto: 2 }],
   },
   {
     name: "a topic that lost messages is not wanted",
@@ -81,10 +83,10 @@ const plans: Plan[] = [
 ];
 
 Testing.each("Zulip.plan", plans, (it) => {
-  const heads = new Map(
-    it.held.map(([topic, last]) => [Zulip.thread(1, topic), last]),
+  const marks = new Map(
+    it.held.map(([topic, mark]) => [Zulip.thread(1, topic), mark]),
   );
-  expect(Zulip.plan(1, it.topics, heads)).toEqual(it.expect);
+  expect(Zulip.plan(1, it.topics, marks)).toEqual(it.expect);
 });
 
 const config = (site: string, streams?: string[]): Zulip.Config => ({
@@ -175,7 +177,7 @@ const normals: Normal[] = [
 
 Testing.each("Zulip normalize", normals, (it) => {
   const { rows, bad } = Zulip.source(config("http://z")).normalize(
-    Testing.db(),
+    Testing.scope(),
     it.entries,
   );
   for (const table of Object.keys(it.expect.rows) as (keyof Store.Rows)[])
@@ -187,13 +189,34 @@ const S = { stream_id: 1, name: "S" };
 const T = { stream_id: 2, name: "T" };
 const N = { user_id: 7, full_name: "N", is_bot: false };
 
+type Marks = [number, string, number][];
+
+const marks = (list: Marks = []): Mark.Mark[] =>
+  list.map(([stream, topic, value]) => ({
+    id: Zulip.thread(stream, topic),
+    value,
+  }));
+
+const marked = (pages: Source.Page[]) =>
+  [...Testing.marked(pages)].toSorted((a, b) => a[0] - b[0]);
+
+const expected = (list: Marks) =>
+  marks(list)
+    .map((mark): [number, number] => [mark.id, mark.value])
+    .toSorted((a, b) => a[0] - b[0]);
+
 type Tail = {
   name: string;
-  rows?: Partial<Store.Rows>;
+  marks?: Marks;
+  other?: Marks;
   server: Testing.Zulip;
   streams?: string[];
   page?: number;
-  expect: { hits: string[]; fetched: Record<string, number[]> };
+  expect: {
+    hits: string[];
+    fetched: Record<string, number[]>;
+    marks: Marks;
+  };
 };
 
 const tails: Tail[] = [
@@ -203,19 +226,56 @@ const tails: Tail[] = [
     expect: {
       hits: ["users", "streams", "topics 1", "messages 1 A 0"],
       fetched: { user: [7], stream: [1], message: [1, 2] },
+      marks: [[1, "A", 2]],
     },
   },
   {
-    name: "a held topic is fetched after its last message",
-    rows: { messages: [message({ id: 1, thread: Zulip.thread(1, "A") })] },
+    name: "a marked topic is fetched after its mark",
+    marks: [[1, "A", 1]],
     server: { streams: [S], users: [N], messages: [post(1), post(2)] },
     expect: {
       hits: ["users", "streams", "topics 1", "messages 1 A 1"],
       fetched: { user: [7], stream: [1], message: [2] },
+      marks: [[1, "A", 2]],
     },
   },
   {
-    name: "a long topic is fetched in pages",
+    name: "a topic at its mark is not fetched",
+    marks: [[1, "A", 2]],
+    server: { streams: [S], users: [N], messages: [post(1), post(2)] },
+    expect: {
+      hits: ["users", "streams", "topics 1"],
+      fetched: { user: [7], stream: [1] },
+      marks: [],
+    },
+  },
+  {
+    name: "a topic whose newest message is never served is marked past it",
+    marks: [[1, "A", 1]],
+    server: {
+      streams: [S],
+      users: [N],
+      messages: [post(1)],
+      unserved: [post(2)],
+    },
+    expect: {
+      hits: ["users", "streams", "topics 1", "messages 1 A 1"],
+      fetched: { user: [7], stream: [1] },
+      marks: [[1, "A", 2]],
+    },
+  },
+  {
+    name: "another source's marks do not count",
+    other: [[1, "A", 2]],
+    server: { streams: [S], users: [N], messages: [post(1), post(2)] },
+    expect: {
+      hits: ["users", "streams", "topics 1", "messages 1 A 0"],
+      fetched: { user: [7], stream: [1], message: [1, 2] },
+      marks: [[1, "A", 2]],
+    },
+  },
+  {
+    name: "a long topic is fetched in pages and marked at its end",
     server: { streams: [S], users: [N], messages: [post(1), post(2), post(3)] },
     page: 2,
     expect: {
@@ -227,6 +287,7 @@ const tails: Tail[] = [
         "messages 1 A 2",
       ],
       fetched: { user: [7], stream: [1], message: [1, 2, 3] },
+      marks: [[1, "A", 3]],
     },
   },
   {
@@ -236,6 +297,7 @@ const tails: Tail[] = [
     expect: {
       hits: ["users", "streams", "topics 1", "messages 1 A 0"],
       fetched: { user: [7], stream: [1], message: [1] },
+      marks: [[1, "A", 1]],
     },
   },
 ];
@@ -245,19 +307,28 @@ Testing.each("Zulip tail", tails, async (it) => {
   const source = Zulip.source(config(fake.url, it.streams), {
     page: it.page ?? 10,
   });
-  const pages = await Testing.pages(
-    source.tail(Testing.ctx(Testing.db(it.rows)), null),
-  ).finally(fake.stop);
-  expect({ hits: fake.hits, fetched: Testing.fetched(pages) }).toEqual(
-    it.expect,
+  const at = Testing.scope();
+  Mark.set(at, marks(it.marks));
+  Mark.set(Testing.scope({}, "b", at.db), marks(it.other));
+  const pages = await Testing.pages(source.tail(Testing.ctx(at), null)).finally(
+    fake.stop,
   );
+  expect({
+    hits: fake.hits,
+    fetched: Testing.fetched(pages),
+    marks: marked(pages),
+  }).toEqual({ ...it.expect, marks: expected(it.expect.marks) });
 });
 
 type Scan = {
   name: string;
   server: Testing.Zulip;
   resume?: number;
-  expect: { hits: string[]; fetched: Record<string, number[]> };
+  expect: {
+    hits: string[];
+    fetched: Record<string, number[]>;
+    marks: Marks;
+  };
 };
 
 const busy: Testing.Zulip = {
@@ -279,6 +350,11 @@ const scans: Scan[] = [
         "messages 2 * 0",
       ],
       fetched: { user: [7], stream: [1, 2], message: [1, 2, 3, 4] },
+      marks: [
+        [1, "A", 3],
+        [1, "B", 2],
+        [2, "A", 4],
+      ],
     },
   },
   {
@@ -288,6 +364,10 @@ const scans: Scan[] = [
     expect: {
       hits: ["messages 1 * 2", "messages 2 * 0"],
       fetched: { message: [3, 4] },
+      marks: [
+        [1, "A", 3],
+        [2, "A", 4],
+      ],
     },
   },
 ];
@@ -298,7 +378,7 @@ const has = (id: number) => (page: { entries: Raw.Entry[] }) =>
 Testing.each("Zulip scan", scans, async (it) => {
   const fake = Testing.zulip(it.server);
   const source = Zulip.source(config(fake.url), { page: 2 });
-  const ctx = Testing.ctx(Testing.db());
+  const ctx = Testing.ctx(Testing.scope());
   const before =
     it.resume === undefined
       ? []
@@ -307,7 +387,9 @@ Testing.each("Zulip scan", scans, async (it) => {
   const pages = await Testing.pages(
     source.scan!(ctx, before.at(-1)?.cursor ?? null),
   ).finally(fake.stop);
-  expect({ hits: fake.hits, fetched: Testing.fetched(pages) }).toEqual(
-    it.expect,
-  );
+  expect({
+    hits: fake.hits,
+    fetched: Testing.fetched(pages),
+    marks: marked(pages),
+  }).toEqual({ ...it.expect, marks: expected(it.expect.marks) });
 });

@@ -1,7 +1,8 @@
 import { z } from "zod";
+import { Fail } from "../fail";
+import { Http } from "../http";
 import type { Raw } from "../raw";
 import type { Source } from "../source";
-import { todo } from "../todo";
 
 export namespace Api {
   export type Ctx = Pick<Source.Ctx, "http" | "clock">;
@@ -18,24 +19,22 @@ export namespace Api {
   export const Issue = z.object({
     number: z.number().int(),
     title: z.string(),
-    body: z.string().nullable(),
+    body: z.string().nullish(),
     user: User.nullable(),
     created_at: z.iso.datetime(),
-    updated_at: z.iso.datetime(),
     state: z.string(),
     pull_request: z.unknown().optional(),
     labels: z.array(z.object({ name: z.string() })),
-    reactions: z.object({ total_count: z.number().int() }),
+    reactions: z.object({ total_count: z.number().int() }).optional(),
   });
   export type Issue = z.infer<typeof Issue>;
 
   export const Comment = z.object({
     id: z.number().int(),
     issue_url: z.string(),
-    body: z.string().nullable(),
+    body: z.string().nullish(),
     user: User.nullable(),
     created_at: z.iso.datetime(),
-    updated_at: z.iso.datetime(),
   });
   export type Comment = z.infer<typeof Comment>;
 
@@ -43,8 +42,66 @@ export namespace Api {
 
   export type Batch = { entries: Raw.Entry[]; last: string | null };
 
-  export const issues = (ctx: Ctx, at: At, q: Query): Promise<Batch> => todo();
+  const headers = (at: At): Record<string, string> => ({
+    accept: "application/vnd.github+json",
+    "user-agent": "spigot",
+    "x-github-api-version": "2022-11-28",
+    ...(at.token === undefined ? {} : { authorization: `Bearer ${at.token}` }),
+  });
 
-  export const comments = (ctx: Ctx, at: At, q: Query): Promise<Batch> =>
-    todo();
+  type List<T> = {
+    route: string;
+    kind: string;
+    row: z.ZodType<T>;
+    id: (row: T) => number;
+    params: Record<string, string>;
+  };
+
+  const list =
+    <T extends { updated_at: string }>(l: List<T>) =>
+    async (ctx: Ctx, at: At, q: Query): Promise<Batch> => {
+      const params = new URLSearchParams({
+        ...l.params,
+        sort: "updated",
+        direction: "asc",
+        per_page: String(q.count),
+        page: String(q.page),
+        ...(q.since === null ? {} : { since: q.since }),
+      });
+      const url = `${at.api}/repos/${at.repo}${l.route}?${params}`;
+      const result = z
+        .array(l.row)
+        .safeParse(
+          await Http.json(ctx.clock, ctx.http, { url, headers: headers(at) }),
+        );
+      if (!result.success)
+        throw new Fail.Error("bad-response", {
+          url,
+          reason: z.prettifyError(result.error),
+        });
+      return {
+        entries: result.data.map((body) => ({
+          kind: l.kind,
+          id: l.id(body),
+          body,
+        })),
+        last: result.data.at(-1)?.updated_at ?? null,
+      };
+    };
+
+  export const issues = list({
+    route: "/issues",
+    kind: "issue",
+    row: z.looseObject({ number: z.number().int(), updated_at: z.string() }),
+    id: (row) => row.number,
+    params: { state: "all" },
+  });
+
+  export const comments = list({
+    route: "/issues/comments",
+    kind: "comment",
+    row: z.looseObject({ id: z.number().int(), updated_at: z.string() }),
+    id: (row) => row.id,
+    params: {},
+  });
 }

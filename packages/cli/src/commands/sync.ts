@@ -1,3 +1,4 @@
+import type { Database } from "bun:sqlite";
 import type { Command } from "@spader/zargs";
 import { Engine } from "@spigot/core/engine";
 import { Http } from "@spigot/core/http";
@@ -17,15 +18,33 @@ export namespace Sync {
 
   async function one(
     d: Shared.Deps,
+    db: Database,
     name: string,
     budget: number,
   ): Promise<void> {
     const source = Sources.open(Config.source(d.config, name));
-    const db = Store.open(Config.db(d.config, name), true);
+    const seen = { pages: 0, entries: 0 };
     const summary = await Engine.run(
-      { db, source, http: Http.defaults, clock: d.clock },
+      {
+        at: Store.enroll(db, name),
+        source,
+        http: Http.defaults,
+        clock: d.clock,
+      },
       { ...Engine.defaults, budget },
-    ).finally(() => db.close());
+      {
+        page: (page) => {
+          seen.pages += 1;
+          seen.entries += page.entries;
+          if (d.tty)
+            process.stderr.write(
+              `\r\x1b[K${name}: ${page.op} · ${Shared.count(seen.pages)} pages · ${Shared.count(seen.entries)} entries`,
+            );
+        },
+      },
+    ).finally(() => {
+      if (d.tty) process.stderr.write("\r\x1b[K");
+    });
     consola.success(Render.synced(name, summary));
   }
 
@@ -51,8 +70,10 @@ export namespace Sync {
         const a = Shared.parse(Args, argv);
         const names =
           a.source === undefined ? Object.keys(d.config.sources) : [a.source];
+        const db = Store.open(Config.db(d.config), true);
         for (const name of names)
-          await one(d, name, a.budget).catch(Shared.fail);
+          await one(d, db, name, a.budget).catch(Shared.fail);
+        db.close();
       }),
   });
 }

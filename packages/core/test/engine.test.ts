@@ -1,7 +1,7 @@
 import { expect } from "bun:test";
-import type { Database } from "bun:sqlite";
 import { Engine } from "../src/engine";
 import { Fail } from "../src/fail";
+import { Mark } from "../src/mark";
 import { Raw } from "../src/raw";
 import type { Source } from "../src/source";
 import { Store } from "../src/store";
@@ -13,8 +13,8 @@ const day = 86_400_000;
 
 type Tasks = { [K in Task.Op]?: Partial<Task.State> };
 
-const seed = (db: Database, tasks: Tasks = {}) => {
-  for (const op of ["tail", "scan"] as const) Task.set(db, op, tasks[op] ?? {});
+const seed = (at: Store.Scope, tasks: Tasks = {}) => {
+  for (const op of ["tail", "scan"] as const) Task.set(at, op, tasks[op] ?? {});
 };
 
 type Plan = {
@@ -68,14 +68,19 @@ const plans: Plan[] = [
 ];
 
 Testing.each("Engine.plan", plans, (it) => {
-  const db = Store.open(":memory:");
-  seed(db, it.tasks);
-  expect(Engine.plan(Task.get(db), it.scans, epoch, 7 * day)).toEqual(
+  const at = Testing.scope();
+  seed(at, it.tasks);
+  expect(Engine.plan(Task.get(at), it.scans, epoch, 7 * day)).toEqual(
     it.expect,
   );
 });
 
-type Step = { ids: number[]; cursor: string | null; bad?: number[] };
+type Step = {
+  ids: number[];
+  cursor: string | null;
+  bad?: number[];
+  marks?: Mark.Mark[];
+};
 
 type Script = { tail: Step[]; scan?: Step[]; throttled?: number };
 
@@ -92,6 +97,7 @@ function source(script: Script, calls: string[]): Source.Source {
             body: step.bad?.includes(id) ?? false,
           })),
           cursor: step.cursor,
+          marks: step.marks ?? [],
         };
       if (script.throttled !== undefined)
         throw new Fail.Error("throttled", {
@@ -129,7 +135,6 @@ type Run = {
       pages?: number;
       entries?: number;
       bad?: number;
-      swept?: number;
       until?: number;
     };
     calls?: string[];
@@ -137,6 +142,7 @@ type Run = {
     gone?: number[];
     tasks?: Tasks;
     bad?: number[];
+    marks?: [number, number][];
   };
 };
 
@@ -180,33 +186,29 @@ const runs: Run[] = [
     },
   },
   {
-    name: "a finished scan flags what it did not see",
+    name: "a finished scan leaves what it did not see as it was",
     rows: { messages: [message({ id: 1 }), message({ id: 2 })] },
     script: { tail: [], scan: [page("A", 1)] },
-    expect: { summary: { end: "done", swept: 1 }, gone: [2] },
+    expect: { summary: { end: "done" }, messages: [1, 2], gone: [] },
   },
   {
-    name: "an unfinished scan flags nothing",
-    rows: { messages: [message({ id: 2 })] },
-    script: { tail: [], scan: [page("A", 1), page("B", 3)] },
-    budget: 1,
-    expect: {
-      summary: { end: "budget" },
-      gone: [],
-      tasks: { scan: { cursor: "A", done: null } },
-    },
-  },
-  {
-    name: "a resumed scan remembers what it saw",
-    rows: { messages: [message({ id: 1 }), message({ id: 2 })] },
+    name: "a scan resumes across runs until it finishes",
     script: { tail: [], scan: [page("A", 1), page("B", 3)] },
     budget: 1,
     runs: 3,
     expect: {
-      summary: { end: "done", swept: 1 },
+      summary: { op: "scan", end: "done" },
       calls: ["scan -", "scan A", "scan B"],
-      gone: [2],
+      messages: [1, 3],
+      tasks: { scan: { cursor: null, done: epoch } },
     },
+  },
+  {
+    name: "a page's marks are saved with it",
+    script: {
+      tail: [{ ids: [1], cursor: "A", marks: [{ id: 5, value: 9 }] }],
+    },
+    expect: { marks: [[5, 9]] },
   },
   {
     name: "a throttled fetch saves when to come back",
@@ -246,11 +248,11 @@ const runs: Run[] = [
 ];
 
 Testing.each("Engine.run", runs, async (it) => {
-  const db = Testing.db(it.rows);
-  seed(db, it.tasks);
+  const at = Testing.scope(it.rows);
+  seed(at, it.tasks);
   const calls: string[] = [];
   const d = {
-    db,
+    at,
     source: source(it.script, calls),
     http: Testing.http,
     clock: Testing.clock(),
@@ -260,7 +262,7 @@ Testing.each("Engine.run", runs, async (it) => {
   for (const _ of Array.from({ length: it.runs ?? 1 }))
     summaries.push(await Engine.run(d, o));
   const e = it.expect;
-  const messages = Testing.dump(db).messages;
+  const messages = Testing.dump(at).messages;
   if (e.summary !== undefined)
     expect(summaries.at(-1)).toMatchObject(e.summary);
   if (e.calls !== undefined) expect(calls).toEqual(e.calls);
@@ -270,16 +272,18 @@ Testing.each("Engine.run", runs, async (it) => {
     expect(messages.filter((m) => m.gone === 1).map((m) => m.id)).toEqual(
       e.gone,
     );
-  if (e.tasks !== undefined) expect(Task.get(db)).toMatchObject(e.tasks);
+  if (e.tasks !== undefined) expect(Task.get(at)).toMatchObject(e.tasks);
   if (e.bad !== undefined)
-    expect(Raw.bad(db).map((bad) => bad.id)).toEqual(e.bad);
+    expect(Raw.bad(at).map((bad) => bad.id)).toEqual(e.bad);
+  if (e.marks !== undefined) expect([...Mark.get(at)]).toEqual(e.marks);
 });
 
 type Rebuild = {
   name: string;
   script: Script;
   stray?: Partial<Store.Rows>;
-  expect: { messages: number[]; rebuilt: Engine.Rebuilt };
+  other?: Partial<Store.Rows>;
+  expect: { messages: number[]; rebuilt: Engine.Rebuilt; other?: number[] };
 };
 
 const rebuilds: Rebuild[] = [
@@ -294,20 +298,31 @@ const rebuilds: Rebuild[] = [
     script: { tail: [{ ids: [1, 2], cursor: "A", bad: [2] }] },
     expect: { messages: [1], rebuilt: { entries: 2, bad: 1 } },
   },
+  {
+    name: "another source keeps its rows",
+    script: { tail: [page("A", 1)] },
+    other: { messages: [message({ id: 7 })] },
+    expect: { messages: [1], rebuilt: { entries: 1, bad: 0 }, other: [7] },
+  },
 ];
 
 Testing.each("Engine.rebuild", rebuilds, async (it) => {
-  const db = Testing.db();
+  const at = Testing.scope();
+  const other = Testing.scope(it.other, "b", at.db);
   const d = {
-    db,
+    at,
     source: source(it.script, []),
     http: Testing.http,
     clock: Testing.clock(),
   };
   await Engine.run(d, Engine.defaults);
-  Store.write(db, Testing.rows(it.stray));
+  Store.write(at, Testing.rows(it.stray));
   const rebuilt = Engine.rebuild(d);
-  expect({ messages: Testing.ids(db, "messages"), rebuilt }).toEqual(it.expect);
+  expect({
+    messages: Testing.ids(at, "messages"),
+    rebuilt,
+    other: Testing.ids(other, "messages"),
+  }).toEqual({ other: [], ...it.expect });
 });
 
 type Status = {
@@ -339,12 +354,13 @@ const statuses: Status[] = [
 ];
 
 Testing.each("Engine.status", statuses, (it) => {
-  const db = Testing.db(it.rows);
-  seed(db, it.tasks);
+  const at = Testing.scope(it.rows);
+  Testing.scope(it.rows, "b", at.db);
+  seed(at, it.tasks);
   Raw.put(
-    db,
+    at,
     it.bad.map((bad) => ({ kind: bad.kind, id: bad.id, body: null })),
     it.bad,
   );
-  expect(Engine.status(db)).toEqual(it.expect);
+  expect(Engine.status(at)).toEqual(it.expect);
 });

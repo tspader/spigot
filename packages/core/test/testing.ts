@@ -94,27 +94,38 @@ export namespace Testing {
     ...r,
   });
 
-  export function db(r: Partial<Store.Rows> = {}): Database {
-    const db = Store.open(":memory:");
-    Store.write(db, rows(r));
-    return db;
+  export function scope(
+    r: Partial<Store.Rows> = {},
+    name = "a",
+    db: Database = Store.open(":memory:"),
+  ): Store.Scope {
+    const at = Store.enroll(db, name);
+    Store.write(at, rows(r));
+    return at;
   }
 
-  const all = <T>(db: Database, table: string): T[] =>
-    db.query<T, []>(`select * from ${table} order by id`).all();
+  type Stored = { source: number; key?: number };
 
-  export const dump = (db: Database): Store.Rows => ({
-    containers: all(db, "containers"),
-    authors: all(db, "authors"),
-    threads: all(db, "threads"),
-    messages: all(db, "messages"),
+  const all = <T>(at: Store.Scope, table: string): T[] =>
+    at.db
+      .query<T & Stored, [number]>(
+        `select * from ${table} where source = ? order by id`,
+      )
+      .all(at.source)
+      .map(({ source: _, key: __, ...row }) => row as unknown as T);
+
+  export const dump = (at: Store.Scope): Store.Rows => ({
+    containers: all(at, "containers"),
+    authors: all(at, "authors"),
+    threads: all(at, "threads"),
+    messages: all(at, "messages"),
   });
 
-  export const ids = (db: Database, table: keyof Store.Rows): number[] =>
-    all<{ id: number }>(db, table).map((r) => r.id);
+  export const ids = (at: Store.Scope, table: keyof Store.Rows): number[] =>
+    all<{ id: number }>(at, table).map((r) => r.id);
 
-  export const ctx = (db: Database): Source.Ctx => ({
-    db,
+  export const ctx = (at: Store.Scope): Source.Ctx => ({
+    ...at,
     http,
     clock: clock(),
   });
@@ -143,12 +154,18 @@ export namespace Testing {
     );
   };
 
+  export const marked = (pages: Source.Page[]): Map<number, number> =>
+    new Map(
+      pages.flatMap((page) => page.marks).map((mark) => [mark.id, mark.value]),
+    );
+
   export type Fake = { url: string; hits: string[]; stop: () => void };
 
   export type Zulip = {
     streams: { stream_id: number; name: string }[];
     users: { user_id: number; full_name: string; is_bot: boolean }[];
     messages: { id: number; stream_id: number; subject: string }[];
+    unserved?: { id: number; stream_id: number; subject: string }[];
   };
 
   type Narrow = { operator: string; operand: string | number }[];
@@ -175,7 +192,7 @@ export namespace Testing {
         if (topics !== null) {
           hits.push(`topics ${topics[1]}`);
           const newest = new Map<string, number>();
-          for (const m of state.messages)
+          for (const m of [...state.messages, ...(state.unserved ?? [])])
             if (m.stream_id === Number(topics[1]))
               newest.set(m.subject, Math.max(newest.get(m.subject) ?? 0, m.id));
           return Response.json({
@@ -234,6 +251,41 @@ export namespace Testing {
           .filter((row) => since === null || row.updated_at >= since)
           .toSorted((a, b) => a.updated_at.localeCompare(b.updated_at));
         return Response.json(after.slice((page - 1) * count, page * count));
+      },
+    });
+    return { url: server.url.origin, hits, stop: () => server.stop(true) };
+  }
+
+  export type Imessage = {
+    conversations: { id: string }[];
+    messages: { id: number; conversationId: string }[];
+  };
+
+  export function imessage(state: Imessage): Fake {
+    const hits: string[] = [];
+    const server = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const url = new URL(req.url);
+        const route = /^\/api\/conversations\/([^/]+)\/messages$/.exec(
+          url.pathname,
+        );
+        if (route === null) {
+          hits.push("conversations");
+          return Response.json(state.conversations);
+        }
+        const id = decodeURIComponent(route[1]!);
+        const before = url.searchParams.get("before");
+        const count = Number(url.searchParams.get("limit"));
+        hits.push(`messages ${id} ${before ?? "-"}`);
+        const older = state.messages
+          .filter(
+            (m) =>
+              m.conversationId === id &&
+              (before === null || m.id < Number(before)),
+          )
+          .toSorted((a, b) => a.id - b.id);
+        return Response.json(older.slice(-count));
       },
     });
     return { url: server.url.origin, hits, stop: () => server.stop(true) };

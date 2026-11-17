@@ -175,7 +175,7 @@ Testing.each("Hn normalize", normals, (it) => {
     (body): Raw.Entry => ({ kind: "item", id: body.id, body }),
   );
   const { rows, bad } = Hn.source(config("http://h")).normalize(
-    Testing.db(it.rows),
+    Testing.scope(it.rows),
     entries,
   );
   for (const table of Object.keys(it.expect.rows) as (keyof Store.Rows)[])
@@ -247,7 +247,7 @@ Testing.each("Hn tail", tails, async (it) => {
     concurrency: 2,
     chunk: 2,
   });
-  const ctx = Testing.ctx(Testing.db(it.rows));
+  const ctx = Testing.ctx(Testing.scope(it.rows));
   const before =
     it.before === undefined ? [] : await Testing.pages(source.tail(ctx, null));
   Object.assign(state, it.server);

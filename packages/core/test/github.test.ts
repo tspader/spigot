@@ -186,7 +186,7 @@ const normals: Normal[] = [
 
 Testing.each("Github normalize", normals, (it) => {
   const { rows, bad } = Github.source(config("http://g")).normalize(
-    Testing.db(),
+    Testing.scope(),
     it.entries,
   );
   for (const table of Object.keys(it.expect.rows) as (keyof Store.Rows)[])
@@ -275,7 +275,7 @@ Testing.each("Github tail", tails, async (it) => {
   const state: Testing.Github = structuredClone(it.before ?? it.server);
   const fake = Testing.github(state);
   const source = Github.source(config(fake.url), { page: it.page ?? 10 });
-  const ctx = Testing.ctx(Testing.db());
+  const ctx = Testing.ctx(Testing.scope());
   const before =
     it.before === undefined ? [] : await Testing.pages(source.tail(ctx, null));
   Object.assign(state, structuredClone(it.server));

@@ -1,7 +1,7 @@
 import { expect } from "bun:test";
 import { Fail } from "../src/fail";
 import { Search } from "../src/search";
-import type { Store } from "../src/store";
+import { Store } from "../src/store";
 import { Testing } from "./testing";
 
 const { thread, message } = Testing;
@@ -53,8 +53,12 @@ Testing.each("Search.query", queries, (it) => {
 
 type Seed = Record<string, Partial<Store.Rows>>;
 
-const targets = (seed: Seed): Search.Target[] =>
-  Object.entries(seed).map(([name, rows]) => ({ name, db: Testing.db(rows) }));
+function corpus(seed: Seed) {
+  const db = Store.open(":memory:");
+  for (const [name, rows] of Object.entries(seed))
+    Testing.scope(rows, name, db);
+  return db;
+}
 
 type Key = [string, number | null];
 
@@ -276,6 +280,15 @@ const threads: Threads[] = [
     },
   },
   {
+    name: "sources narrows the search to the named ones",
+    seed: {
+      a: { threads: [thread({ id: 1, title: "A" })] },
+      b: { threads: [thread({ id: 1, title: "A" })] },
+    },
+    options: { sources: ["b"] },
+    expect: { rows: [["b", 1]], total: 1 },
+  },
+  {
     name: "a query fts5 cannot parse",
     seed: { a: {} },
     options: { query: '"' },
@@ -285,7 +298,7 @@ const threads: Threads[] = [
 
 Testing.each("Search.threads", threads, async (it) => {
   const { value, error } = await Testing.outcome(
-    () => Search.threads(targets(it.seed), { ...base, ...it.options }),
+    () => Search.threads(corpus(it.seed), { ...base, ...it.options }),
     Fail.Error,
   );
   expect(error?.kind).toBe(it.expect.error);
@@ -459,10 +472,16 @@ const messages: Messages[] = [
       threads: 2,
     },
   },
+  {
+    name: "sources narrows the search to the named ones",
+    seed: { a: { messages: [hit(1, 1)] }, b: { messages: [hit(1, 1)] } },
+    options: { sources: ["b"] },
+    expect: { groups: [["b", 1, [1]]], total: 1 },
+  },
 ];
 
 Testing.each("Search.messages", messages, (it) => {
-  const value = Search.messages(targets(it.seed), {
+  const value = Search.messages(corpus(it.seed), {
     ...options,
     ...it.options,
   });

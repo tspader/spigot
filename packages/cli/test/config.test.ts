@@ -40,11 +40,16 @@ repo = "o/r"
 
 [sources.h]
 kind = "hn"
+
+[sources.i]
+kind = "imessage"
+url = "https://i.example"
 `,
     expect: {
       config: {
         ...base,
         sources: {
+          i: { kind: "imessage", url: "https://i.example" },
           z: { kind: "zulip", site: "https://z.example" },
           g: { kind: "github", repo: "o/r", api: "https://api.github.com" },
           h: {
@@ -133,19 +138,19 @@ Testing.each("Config.init", tests, async (it) => {
 type Source = {
   name: string;
   source: string;
-  expect: { db?: string; error?: Fail.Kind };
+  expect: { kind?: Config["sources"][string]["kind"]; error?: Fail.Kind };
 };
 
 const config: Config = {
   dir: "/d",
-  sources: { z: { kind: "hn", api: "http://h", from: 1, refresh: 2 } },
+  sources: { z: { kind: "imessage", url: "http://i" } },
 };
 
 const sources: Source[] = [
   {
-    name: "a source's database is named after it",
+    name: "a source the config has",
     source: "z",
-    expect: { db: "/d/z.sqlite" },
+    expect: { kind: "imessage" },
   },
   {
     name: "a source the config does not have",
@@ -155,10 +160,19 @@ const sources: Source[] = [
 ];
 
 Testing.each("Config.source", sources, async (it) => {
-  const { value, error } = await Testing.outcome(() => {
-    Config.source(config, it.source);
-    return Config.db(config, it.source);
-  });
-  expect(value).toBe(it.expect.db);
+  const { value, error } = await Testing.outcome(() =>
+    Config.source(config, it.source),
+  );
+  expect(value?.kind).toBe(it.expect.kind);
   expect(Testing.kind(error)).toBe(it.expect.error);
+});
+
+type Db = { name: string; expect: string };
+
+const dbs: Db[] = [
+  { name: "one database, in dir", expect: "/d/spigot.sqlite" },
+];
+
+Testing.each("Config.db", dbs, (it) => {
+  expect(Config.db(config)).toBe(it.expect);
 });

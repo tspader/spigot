@@ -1,7 +1,8 @@
 import { z } from "zod";
+import { Fail } from "../fail";
+import { Http } from "../http";
 import type { Raw } from "../raw";
 import type { Source } from "../source";
-import { todo } from "../todo";
 
 export namespace Api {
   export type Ctx = Pick<Source.Ctx, "http" | "clock">;
@@ -46,13 +47,89 @@ export namespace Api {
 
   export type Batch = { entries: Raw.Entry[]; last: boolean };
 
-  export const streams = (ctx: Ctx, at: At): Promise<Raw.Entry[]> => todo();
+  const headers = (at: At): Record<string, string> =>
+    at.email === undefined || at.key === undefined
+      ? {}
+      : { authorization: `Basic ${btoa(`${at.email}:${at.key}`)}` };
 
-  export const users = (ctx: Ctx, at: At): Promise<Raw.Entry[]> => todo();
+  async function get<T>(
+    ctx: Ctx,
+    at: At,
+    route: string,
+    schema: z.ZodType<T>,
+  ): Promise<T> {
+    const url = `${at.site}/api/v1${route}`;
+    const result = schema.safeParse(
+      await Http.json(ctx.clock, ctx.http, { url, headers: headers(at) }),
+    );
+    if (result.success) return result.data;
+    throw new Fail.Error("bad-response", {
+      url,
+      reason: z.prettifyError(result.error),
+    });
+  }
 
-  export const topics = (ctx: Ctx, at: At, stream: number): Promise<Topic[]> =>
-    todo();
+  const Streams = z.object({
+    streams: z.array(z.looseObject(Stream.shape)),
+  });
 
-  export const messages = (ctx: Ctx, at: At, q: Query): Promise<Batch> =>
-    todo();
+  const Users = z.object({
+    members: z.array(z.looseObject({ user_id: z.number().int() })),
+  });
+
+  const Topics = z.object({ topics: z.array(Topic) });
+
+  const Messages = z.object({
+    messages: z.array(z.looseObject({ id: z.number().int() })),
+    found_newest: z.boolean(),
+  });
+
+  export const streams = async (ctx: Ctx, at: At): Promise<Raw.Entry[]> =>
+    (await get(ctx, at, "/streams", Streams)).streams.map((body) => ({
+      kind: "stream",
+      id: body.stream_id,
+      body,
+    }));
+
+  export const users = async (ctx: Ctx, at: At): Promise<Raw.Entry[]> =>
+    (await get(ctx, at, "/users", Users)).members.map((body) => ({
+      kind: "user",
+      id: body.user_id,
+      body,
+    }));
+
+  export const topics = async (
+    ctx: Ctx,
+    at: At,
+    stream: number,
+  ): Promise<Topic[]> =>
+    (await get(ctx, at, `/users/me/${stream}/topics`, Topics)).topics;
+
+  const narrow = (q: Query) =>
+    JSON.stringify([
+      { operator: "channel", operand: q.stream },
+      ...(q.topic === undefined
+        ? []
+        : [{ operator: "topic", operand: q.topic }]),
+    ]);
+
+  export async function messages(ctx: Ctx, at: At, q: Query): Promise<Batch> {
+    const params = new URLSearchParams({
+      anchor: String(q.anchor),
+      include_anchor: "false",
+      num_before: "0",
+      num_after: String(q.count),
+      narrow: narrow(q),
+      apply_markdown: "false",
+    });
+    const got = await get(ctx, at, `/messages?${params}`, Messages);
+    return {
+      entries: got.messages.map((body) => ({
+        kind: "message",
+        id: body.id,
+        body,
+      })),
+      last: got.found_newest,
+    };
+  }
 }

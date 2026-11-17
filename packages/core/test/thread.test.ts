@@ -218,10 +218,10 @@ const tests: Test[] = [
 ];
 
 Testing.each("Thread.window", tests, async (it) => {
-  const db = Testing.db(rows);
+  const scope = Testing.scope(rows);
   const { value, error } = await Testing.outcome(
     () =>
-      Thread.window(Thread.load(db, it.at), {
+      Thread.window(Thread.load(scope, it.at), {
         ...Thread.defaults,
         ...it.options,
       }),
