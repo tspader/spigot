@@ -637,6 +637,35 @@ const runs: Run[] = [
       },
     ],
   },
+  {
+    name: "an id the api had nothing for at first is indexed by its second read",
+    items: [old(1, 0), null, old(3, 0)],
+    steps: [
+      {
+        expect: {
+          hits: ["max", 1, 2, 3],
+          emitted: [[1], [3]],
+          head: 3,
+          settled: null,
+        },
+      },
+      {
+        wait: 3,
+        set: { 2: old(2, 0) },
+        expect: {
+          hits: ["max", 1, 2, 3],
+          emitted: [[2]],
+          head: 3,
+          settled: 3,
+          items: [fresh(1), fresh(2), fresh(3)],
+        },
+      },
+      {
+        wait: 3,
+        expect: { hits: ["max"], emitted: [], head: 3, settled: 3 },
+      },
+    ],
+  },
 ];
 
 const mark = (db: Database, key: string) => {

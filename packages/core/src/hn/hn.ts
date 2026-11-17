@@ -257,33 +257,54 @@ create table if not exists items (
 
   const day = 86_400;
 
-  type Due = { id: number; time: number | null };
+  type Due = { id: number; type: string | null; time: number | null };
 
   // An id the api had nothing for has no time of its own; ids ascend with
   // time, so it is as old as the next item that has one.
-  const due = `select id, coalesce(time, (
+  const due = `select id, type, coalesce(time, (
     select time from items later
     where later.id > items.id and later.time is not null
     order by later.id limit 1
   )) as time
   from items where id > ? order by id limit ?`;
 
+  // The api can answer a brand-new id with nothing and serve the item later.
+  // Nothing was emitted for such an id, so its second read is its first: the
+  // item is emitted and its whole row written.
   async function second(ctx: Provider.Ctx<Config>, o: Options): Promise<void> {
     const cutoff = ctx.clock.now() / 1000 - ctx.config.settle * day;
     const page = ctx.db.query<Due, [number, number]>(due);
-    const write = ctx.db.query<unknown, Fresh>(update);
+    const up = ctx.db.query<Node, [number]>(
+      "select id, type, root from items where id = ?",
+    );
+    const write = ctx.db.query<unknown, Row>(put);
+    const refresh = ctx.db.query<unknown, Fresh>(update);
     const state = { at: held(ctx, "settled"), more: true };
     while (state.more && !ctx.signal.aborted) {
       const rows = page.all(state.at, o.chunk);
       const young = rows.findIndex((r) => r.time === null || r.time > cutoff);
-      const ids = (young === -1 ? rows : rows.slice(0, young)).map((r) => r.id);
+      const old = young === -1 ? rows : rows.slice(0, young);
       state.more = young === -1 && rows.length === o.chunk;
-      if (ids.length === 0) return;
-      const got = await items(ctx, ids, o);
-      state.at = ids.at(-1)!;
+      if (old.length === 0) return;
+      const missed = new Set(
+        old.filter((r) => r.type === null).map((r) => r.id),
+      );
+      const got = await items(
+        ctx,
+        old.map((r) => r.id),
+        o,
+      );
+      const late = read(
+        got.filter((g) => g.item !== null && missed.has(g.id)),
+        (id) => up.get(id),
+      );
+      if (late.rows.length > 0) ctx.emit(late.batch);
+      state.at = old.at(-1)!.id;
       ctx.db.transaction(() => {
-        for (const { item } of got)
-          if (item !== null) write.run(fresh(row(item, null)));
+        for (const r of late.rows) write.run(r);
+        for (const { id, item } of got)
+          if (item !== null && !missed.has(id))
+            refresh.run(fresh(row(item, null)));
         State.set(ctx.db, "settled", JSON.stringify(state.at));
       })();
     }
