@@ -6,6 +6,7 @@ import { Http } from "../src/http";
 import { Limit } from "../src/limit";
 import { Provider } from "../src/provider";
 import type { Run } from "../src/run";
+import type { Snippet } from "../src/snippet";
 import { Store } from "../src/store";
 
 export namespace Testing {
@@ -49,6 +50,25 @@ export namespace Testing {
   );
 
   export const epoch = Date.parse("2026-01-01T00:00:00.000Z");
+
+  // A snippet line written with «» around its hits and … at a clipped end.
+  export function line(text: string): Snippet.Line {
+    const head = text.startsWith("…");
+    const tail = text.endsWith("…");
+    const body = text.slice(head ? 1 : 0, tail ? -1 : undefined);
+    return {
+      spans: body
+        .split(/(«[^»]*»)/)
+        .filter((part) => part !== "")
+        .map((part) =>
+          part.startsWith("«")
+            ? { text: part.slice(1, -1), hit: true }
+            : { text: part, hit: false },
+        ),
+      head,
+      tail,
+    };
+  }
 
   export function clock(): Clock.Source {
     const state = { now: epoch };

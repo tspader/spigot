@@ -216,7 +216,7 @@ const stories: Stories[] = [
       index: { threads: [story(1, { title: "T", text: "x A y" })] },
       items: [told(1)],
     },
-    expect: { first: { snippet: "x «A» y" } },
+    expect: { first: { snippet: Testing.line("x «A» y") } },
   },
   {
     name: "min leaves out stories with fewer points",
@@ -446,7 +446,15 @@ const comments: Comments[] = [
     },
     expect: {
       first: {
-        hits: [{ id: 11, by: "B", time: day(11), replies: 2, snippet: "«A»" }],
+        hits: [
+          {
+            id: 11,
+            by: "B",
+            time: day(11),
+            replies: 2,
+            snippet: Testing.line("«A»"),
+          },
+        ],
       },
     },
   },

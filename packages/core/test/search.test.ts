@@ -162,7 +162,7 @@ const threads: Threads[] = [
   {
     name: "a match outside the title carries a snippet",
     seed: { a: { threads: [thread({ id: 1, title: "T", text: "x A y" })] } },
-    expect: { first: { snippet: "x «A» y" } },
+    expect: { first: { snippet: Testing.line("x «A» y") } },
   },
   {
     name: "a match in the title alone has no snippet",
@@ -280,6 +280,26 @@ const threads: Threads[] = [
       order: [
         ["a", 2],
         ["a", 3],
+        ["a", 1],
+      ],
+    },
+  },
+  {
+    name: "rank puts the best match first",
+    seed: {
+      a: {
+        threads: [
+          thread({ id: 1, title: "B", text: "A B C D E F G H", time: 2 }),
+          thread({ id: 2, title: "A", text: "A A", time: 1 }),
+          thread({ id: 3, title: "B" }),
+        ],
+        messages: [message({ id: 1, thread: 1 })],
+      },
+    },
+    options: { sort: "rank" },
+    expect: {
+      order: [
+        ["a", 2],
         ["a", 1],
       ],
     },
@@ -438,7 +458,11 @@ const messages: Messages[] = [
         messages: [hit(1, 1, { author: 1, time: 7 })],
       },
     },
-    expect: { first: { hits: [{ id: 1, by: "N", time: 7, snippet: "«A»" }] } },
+    expect: {
+      first: {
+        hits: [{ id: 1, by: "N", time: 7, snippet: Testing.line("«A»") }],
+      },
+    },
   },
   {
     name: "a hit whose thread is not held groups without a head",

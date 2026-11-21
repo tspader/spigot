@@ -9,6 +9,7 @@ import { Testing as Core } from "@spigot/core/testing";
 import { z } from "zod";
 import { Cli } from "../src/cli";
 import { Config } from "../src/config";
+import { Render } from "../src/render";
 import { Shared } from "../src/shared";
 import { Testing } from "./testing";
 
@@ -191,11 +192,15 @@ const tests: Test[] = [
     expect: {
       out: `3 stories · showing 3 · most points first
 
-20  2026-01-21  9 points  1 comment  Other
-  Mentions «A» here.
-1  2026-01-02  5 points  9 comments  A crash
+2026-01-21  Other  9 points  1 comment  20
+  Mentions A here.
+
+
+2026-01-02  A crash  5 points  9 comments  1
   https://a.example
-30  job  2026-01-31  2 points  Hiring A
+
+
+2026-01-31  job  Hiring A  2 points  30
   https://jobs.example
 
 ${read.story}`,
@@ -207,12 +212,18 @@ ${read.story}`,
     expect: {
       out: `4 stories · showing 4 · newest first · since 2026-01-21 · dead and deleted included
 
-41  2026-02-11  0 points  [deleted]  A removed
-40  2026-02-10  50 points  0 comments  [dead]  A flagged
-30  job  2026-01-31  2 points  Hiring A
+2026-02-11  A removed  0 points  [deleted]  41
+
+
+2026-02-10  A flagged  50 points  0 comments  [dead]  40
+
+
+2026-01-31  job  Hiring A  2 points  30
   https://jobs.example
-20  2026-01-21  9 points  1 comment  Other
-  Mentions «A» here.
+
+
+2026-01-21  Other  9 points  1 comment  20
+  Mentions A here.
 
 ${read.story}`,
     },
@@ -223,8 +234,8 @@ ${read.story}`,
     expect: {
       out: `2 stories · showing 1 · most points first · ≥ 5 points
 
-20  2026-01-21  9 points  1 comment  Other
-  Mentions «A» here.
+2026-01-21  Other  9 points  1 comment  20
+  Mentions A here.
 
 ${read.story}`,
     },
@@ -232,7 +243,7 @@ ${read.story}`,
   {
     name: "no stories match",
     argv: ["hn", "stories", "Q"],
-    expect: { out: "no stories match · most points first\n" },
+    expect: { out: "no stories match · most points first" },
   },
   {
     name: "comments grouped by story, capped, by direct replies",
@@ -240,22 +251,24 @@ ${read.story}`,
     expect: {
       out: `8 comments in 3 threads · showing 5 in 3 threads · most replies first
 
-1  2026-01-02  5 points  9 comments  A crash
-  ▌ 3  u  2026-01-04  2 replies
-    «A» twice
-  ▌ 4  u  2026-01-05  1 reply
-    «A» thrice
-  ▌ 2  u  2026-01-03  1 reply
-    «A» again
+2026-01-02  A crash  5 points  9 comments  1
+  ▌ 2026-01-04  u  2 replies  3
+    A twice
+  ▌ 2026-01-05  u  1 reply  4
+    A thrice
+  ▌ 2026-01-03  u  1 reply  2
+    A again
   [+3 more: spigot hn comments A --in 1]
 
-49  [story not in the database]
-  ▌ 50  u  2026-02-20
-    «A» stray
 
-20  2026-01-21  9 points  1 comment  Other
-  ▌ 21  u  2026-01-22
-    «A» elsewhere
+[story not in the database]  49
+  ▌ 2026-02-20  u  50
+    A stray
+
+
+2026-01-21  Other  9 points  1 comment  20
+  ▌ 2026-01-22  u  21
+    A elsewhere
 
 ${read.comment}`,
     },
@@ -266,19 +279,21 @@ ${read.comment}`,
     expect: {
       out: `4 comments in 3 threads · showing 4 in 3 threads · newest first · since 2026-01-11
 
-49  [story not in the database]
-  ▌ 50  u  2026-02-20
-    «A» stray
+[story not in the database]  49
+  ▌ 2026-02-20  u  50
+    A stray
 
-20  2026-01-21  9 points  1 comment  Other
-  ▌ 21  u  2026-01-22
-    «A» elsewhere
 
-1  2026-01-02  5 points  9 comments  A crash
-  ▌ 13  u  2026-01-14
-    «A» fourth
-  ▌ 10  u  2026-01-11
-    «A» orphan
+2026-01-21  Other  9 points  1 comment  20
+  ▌ 2026-01-22  u  21
+    A elsewhere
+
+
+2026-01-02  A crash  5 points  9 comments  1
+  ▌ 2026-01-14  u  13
+    A fourth
+  ▌ 2026-01-11  u  10
+    A orphan
 
 ${read.comment}`,
     },
@@ -289,11 +304,11 @@ ${read.comment}`,
     expect: {
       out: `6 comments in 1 thread · showing 2 in 1 thread · best match first
 
-1  2026-01-02  5 points  9 comments  A crash
-  ▌ 13  u  2026-01-14
-    «A» fourth
-  ▌ 10  u  2026-01-11
-    «A» orphan
+2026-01-02  A crash  5 points  9 comments  1
+  ▌ 2026-01-14  u  13
+    A fourth
+  ▌ 2026-01-11  u  10
+    A orphan
   [+4 more: raise -n]
 
 ${read.comment}`,
@@ -440,7 +455,7 @@ no replies · depth ≤ 3`,
     expect: {
       out: `1 story · showing 1 · most points first
 
-1  2026-01-04  4 points  0 comments  Z other
+2026-01-04  Z other  4 points  0 comments  1
 
 spigot hn thread <id> --source hn2 reads a story and its comments`,
     },
@@ -452,13 +467,13 @@ spigot hn thread <id> --source hn2 reads a story and its comments`,
     expect: {
       out: `5 comments in 1 thread · showing 3 in 1 thread · newest first
 
-1  2026-01-04  4 points  0 comments  Z other
-  ▌ 6  u  2026-01-07
-    «Z» under
-  ▌ 5  u  2026-01-06
-    «Z» four
-  ▌ 4  u  2026-01-05
-    «Z» three
+2026-01-04  Z other  4 points  0 comments  1
+  ▌ 2026-01-07  u  6
+    Z under
+  ▌ 2026-01-06  u  5
+    Z four
+  ▌ 2026-01-05  u  4
+    Z three
   [+2 more: spigot hn comments Z --in 1 --sort new --source hn2]
 
 spigot hn thread <id> --source hn2 reads a comment with its story, parents, and replies`,
@@ -500,6 +515,7 @@ Testing.each("hn", tests, async (it) => {
     clock: run.clock,
     run,
     tty: false,
+    term: Render.plain,
   };
   await build(Cli.def(d))
     .parseAsync(it.argv)

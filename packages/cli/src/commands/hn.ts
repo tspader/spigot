@@ -91,7 +91,9 @@ export namespace Hn {
           dead: a.dead,
         };
         const result = await read(d, a.source, (at) => Search.stories(at, o));
-        Shared.print(Render.stories(result, { ...o, source: a.source }));
+        Shared.print(
+          Render.stories(result, { ...o, source: a.source }, d.term),
+        );
       }),
   });
 
@@ -149,7 +151,9 @@ export namespace Hn {
           sort: a.sort,
         };
         const result = await read(d, a.source, (at) => Search.comments(at, o));
-        Shared.print(Render.comments(result, { ...o, source: a.source }));
+        Shared.print(
+          Render.comments(result, { ...o, source: a.source }, d.term),
+        );
       }),
   });
 

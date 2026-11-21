@@ -7,6 +7,7 @@ import { Store } from "@spigot/core/store";
 import { Testing as Core } from "@spigot/core/testing";
 import { Cli } from "../src/cli";
 import { Config } from "../src/config";
+import { Render } from "../src/render";
 import { Testing } from "./testing";
 
 type Test = {
@@ -81,7 +82,7 @@ Testing.each("spigot", tests, async (it) => {
     },
   };
   const run = Core.deps();
-  const d = { config, clock: run.clock, run, tty: false };
+  const d = { config, clock: run.clock, run, tty: false, term: Render.plain };
   for (const argv of [...(it.before ?? []), it.argv])
     await build(Cli.def(d)).parseAsync(argv);
   fake.stop();

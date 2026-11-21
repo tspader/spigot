@@ -96,6 +96,11 @@ create table if not exists messages (
 );
 create index if not exists messages_thread on messages(source, thread);
 create index if not exists messages_parent on messages(source, parent);
+create table if not exists counts (
+  source   integer primary key,
+  threads  integer not null default 0,
+  messages integer not null default 0
+);
 `;
 
   const tokenize = `tokenize = "porter unicode61 remove_diacritics 2 tokenchars '+#'"`;
@@ -117,6 +122,17 @@ end;`;
 
   const schema = [tables, ...search.map(fts)].join("\n");
 
+  // SQLite counts rows only by walking every one, so each source's totals are
+  // kept beside its rows. A source without them, enrolled before they were
+  // kept or just now, is counted once.
+  const tally = `
+insert into counts (source, threads, messages)
+  select s.id,
+    (select count(*) from threads t where t.source = s.id),
+    (select count(*) from messages m where m.source = s.id)
+  from sources s
+  where not exists (select 1 from counts c where c.source = s.id)`;
+
   const exists = (file: string) => file === ":memory:" || fs.existsSync(file);
 
   export function open(file: string, create = false): Database {
@@ -126,6 +142,7 @@ end;`;
     const db = new Database(file, { readwrite: true, create, strict: true });
     db.exec(pragmas);
     db.exec(schema);
+    db.exec(tally);
     return db;
   }
 
@@ -154,6 +171,7 @@ end;`;
     db.query<unknown, [string]>(
       "insert or ignore into sources (name) values (?)",
     ).run(name);
+    db.exec(tally);
     return find(db, name);
   }
 
@@ -183,6 +201,13 @@ end;`;
         for (const row of batch[table] ?? [])
           written[table] += put.run({ ...row, source: at.source }).changes;
       }
+      if (written.threads + written.messages > 0)
+        at.db
+          .query<
+            unknown,
+            [number, number, number]
+          >("update counts set threads = threads + ?, messages = messages + ? where source = ?")
+          .run(written.threads, written.messages, at.source);
     })();
     return { threads: written.threads, messages: written.messages };
   }
@@ -199,6 +224,12 @@ end;`;
         at.db
           .query<unknown, [number]>(`delete from ${table} where source = ?`)
           .run(at.source);
+      at.db
+        .query<
+          unknown,
+          [number]
+        >("update counts set threads = 0, messages = 0 where source = ?")
+        .run(at.source);
     })();
   }
 
@@ -207,6 +238,6 @@ end;`;
       .query<
         { n: number },
         [number]
-      >(`select count(*) as n from ${table} where source = ?`)
+      >(`select ${table} as n from counts where source = ?`)
       .get(at.source)!.n;
 }

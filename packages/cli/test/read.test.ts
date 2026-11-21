@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, spyOn } from "bun:test";
 import fs from "fs";
 import path from "path";
-import { build } from "@spader/zargs";
+import { build, defaultTheme as t } from "@spader/zargs";
 import { Github } from "@spigot/core/github/github";
 import { Provider } from "@spigot/core/provider";
 import { Store } from "@spigot/core/store";
@@ -9,6 +9,7 @@ import { Testing as Core } from "@spigot/core/testing";
 import { z } from "zod";
 import { Cli } from "../src/cli";
 import { Config } from "../src/config";
+import { Render } from "../src/render";
 import { Shared } from "../src/shared";
 import { Testing } from "./testing";
 
@@ -165,8 +166,12 @@ afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 type Test = {
   name: string;
   argv: string[];
+  term?: Render.Term;
   expect: { out: string } | { error: string };
 };
+
+const osc = (url: string, text: string) =>
+  `\x1b]8;;${url}\x1b\\${text}\x1b]8;;\x1b\\`;
 
 const read = {
   thread: "spigot thread <ref> reads a thread and its messages",
@@ -177,122 +182,131 @@ const read = {
 const tests: Test[] = [
   {
     name: "threads by most messages, with links and snippets",
-    argv: ["threads", "A"],
+    argv: ["search", "A", "--threads"],
     expect: {
       out: `3 threads · showing 3 · most messages first
 
-g:1  2026-01-02  5 messages  A crash
+2026-01-02  A crash  5 messages  g:1
   https://github.com/o/r/issues/1
-'z:304/B C'  S  2026-01-10  3 messages  A topic
-g:2  2026-01-03  1 message  Other
+
+
+2026-01-10  S  A topic  3 messages  'z:304/B C'
+
+
+2026-01-03  Other  1 message  g:2
   https://github.com/o/r/issues/2
-  Mentions «A» here.
+  Mentions A here.
 
 ${read.thread}`,
     },
   },
   {
     name: "threads since a date, newest first",
-    argv: ["threads", "A", "-s", "2026-01-03", "--sort", "new"],
+    argv: ["search", "A", "--threads", "-s", "2026-01-03", "--sort", "new"],
     expect: {
       out: `2 threads · showing 2 · newest first · since 2026-01-03
 
-'z:304/B C'  S  2026-01-10  3 messages  A topic
-g:2  2026-01-03  1 message  Other
+2026-01-10  S  A topic  3 messages  'z:304/B C'
+
+
+2026-01-03  Other  1 message  g:2
   https://github.com/o/r/issues/2
-  Mentions «A» here.
+  Mentions A here.
 
 ${read.thread}`,
     },
   },
   {
     name: "threads in a source with its own index",
-    argv: ["threads", "A", "--in", "h"],
+    argv: ["search", "A", "--threads", "--in", "h"],
     expect: {
       out: `1 thread · showing 1 · most messages first · in h
 
-h:1  2026-01-02  5 messages  H
-  «A» root
+2026-01-02  H  5 messages  h:1
+  A root
 
 ${read.thread}`,
     },
   },
   {
     name: "no threads match",
-    argv: ["threads", "Q"],
-    expect: { out: "no threads match · most messages first\n" },
+    argv: ["search", "Q", "--threads"],
+    expect: { out: "no threads match · most messages first" },
   },
   {
     name: "messages grouped by thread, capped, with links",
-    argv: ["messages", "A", "--sort", "new"],
+    argv: ["search", "A", "--messages", "--sort", "new"],
     expect: {
       out: `7 messages in 3 threads · showing 6 in 3 threads · newest first
 
-'z:304/B C'  S  2026-01-10  3 messages  A topic
-  ▌ z:31  V  2026-01-11
-    «A» chat
-  ▌ z:32  V  2026-01-10
-    «A» first
+2026-01-10  S  A topic  3 messages  'z:304/B C'
+  ▌ 2026-01-11  V  z:31
+    A chat
+  ▌ 2026-01-10  V  z:32
+    A first
 
-g:2  2026-01-03  1 message  Other
-  ▌ g:21  U  2026-01-09
+
+2026-01-03  Other  1 message  g:2
+  ▌ 2026-01-09  U  g:21
     https://github.com/o/r/issues/2#issuecomment-21
-    «A» elsewhere
+    A elsewhere
 
-g:1  2026-01-02  5 messages  A crash
-  ▌ g:15  U  2026-01-08
+
+2026-01-02  A crash  5 messages  g:1
+  ▌ 2026-01-08  U  g:15
     https://github.com/o/r/issues/1#issuecomment-15
-    «A» fourth
-  ▌ g:13  U  2026-01-06
+    A fourth
+  ▌ 2026-01-06  U  g:13
     https://github.com/o/r/issues/1#issuecomment-13
-    «A» thrice
-  ▌ g:12  U  2026-01-05
+    A thrice
+  ▌ 2026-01-05  U  g:12
     https://github.com/o/r/issues/1#issuecomment-12
-    «A» twice
-  [+1 more: spigot messages A --thread g:1 --sort new]
+    A twice
+  [+1 more: spigot search A --thread g:1 --sort new]
 
 ${read.message}`,
     },
   },
   {
     name: "messages by bots on request",
-    argv: ["messages", "A", "--sort", "new", "--bots", "--in", "g"],
+    argv: ["search", "A", "--messages", "--sort", "new", "--bots", "--in", "g"],
     expect: {
       out: `6 messages in 2 threads · showing 4 in 2 threads · newest first · in g · bots included
 
-g:2  2026-01-03  1 message  Other
-  ▌ g:21  U  2026-01-09
+2026-01-03  Other  1 message  g:2
+  ▌ 2026-01-09  U  g:21
     https://github.com/o/r/issues/2#issuecomment-21
-    «A» elsewhere
+    A elsewhere
 
-g:1  2026-01-02  5 messages  A crash
-  ▌ g:15  U  2026-01-08
+
+2026-01-02  A crash  5 messages  g:1
+  ▌ 2026-01-08  U  g:15
     https://github.com/o/r/issues/1#issuecomment-15
-    «A» fourth
-  ▌ g:14  R  2026-01-07
+    A fourth
+  ▌ 2026-01-07  R  g:14
     https://github.com/o/r/issues/1#issuecomment-14
-    «A» by «a» bot
-  ▌ g:13  U  2026-01-06
+    A by a bot
+  ▌ 2026-01-06  U  g:13
     https://github.com/o/r/issues/1#issuecomment-13
-    «A» thrice
-  [+2 more: spigot messages A --thread g:1 --sort new --bots]
+    A thrice
+  [+2 more: spigot search A --thread g:1 --sort new --bots]
 
 ${read.message}`,
     },
   },
   {
     name: "messages in one thread",
-    argv: ["messages", "A", "--thread", "g:1", "--sort", "new", "-n", "2"],
+    argv: ["search", "A", "--thread", "g:1", "--sort", "new", "-n", "2"],
     expect: {
       out: `4 messages in 1 thread · showing 2 in 1 thread · newest first
 
-g:1  2026-01-02  5 messages  A crash
-  ▌ g:15  U  2026-01-08
+2026-01-02  A crash  5 messages  g:1
+  ▌ 2026-01-08  U  g:15
     https://github.com/o/r/issues/1#issuecomment-15
-    «A» fourth
-  ▌ g:13  U  2026-01-06
+    A fourth
+  ▌ 2026-01-06  U  g:13
     https://github.com/o/r/issues/1#issuecomment-13
-    «A» thrice
+    A thrice
   [+2 more: raise -n]
 
 ${read.message}`,
@@ -300,17 +314,84 @@ ${read.message}`,
   },
   {
     name: "messages in a thread with a string id",
-    argv: ["messages", "A", "--thread", "z:304/B C", "--sort", "new"],
+    argv: ["search", "A", "--thread", "z:304/B C", "--sort", "new"],
     expect: {
       out: `2 messages in 1 thread · showing 2 in 1 thread · newest first
 
-'z:304/B C'  S  2026-01-10  3 messages  A topic
-  ▌ z:31  V  2026-01-11
-    «A» chat
-  ▌ z:32  V  2026-01-10
-    «A» first
+2026-01-10  S  A topic  3 messages  'z:304/B C'
+  ▌ 2026-01-11  V  z:31
+    A chat
+  ▌ 2026-01-10  V  z:32
+    A first
 
 ${read.message}`,
+    },
+  },
+  {
+    name: "threads and messages together, half as many of each",
+    argv: ["search", "A", "--in", "g", "--sort", "new"],
+    expect: {
+      out: `2 threads · showing 2 · newest first · in g
+
+2026-01-03  Other  1 message  g:2
+  https://github.com/o/r/issues/2
+  Mentions A here.
+
+
+2026-01-02  A crash  5 messages  g:1
+  https://github.com/o/r/issues/1
+
+
+5 messages in 2 threads · showing 4 in 2 threads · newest first · in g
+
+2026-01-03  Other  1 message  g:2
+  ▌ 2026-01-09  U  g:21
+    https://github.com/o/r/issues/2#issuecomment-21
+    A elsewhere
+
+
+2026-01-02  A crash  5 messages  g:1
+  ▌ 2026-01-08  U  g:15
+    https://github.com/o/r/issues/1#issuecomment-15
+    A fourth
+  ▌ 2026-01-06  U  g:13
+    https://github.com/o/r/issues/1#issuecomment-13
+    A thrice
+  ▌ 2026-01-05  U  g:12
+    https://github.com/o/r/issues/1#issuecomment-12
+    A twice
+  [+1 more: spigot search A --thread g:1 --sort new]
+
+${read.thread}
+${read.message}`,
+    },
+  },
+  {
+    name: "both flags search both",
+    argv: ["search", "Q", "--threads", "--messages"],
+    expect: {
+      out: `no threads match · most messages first
+
+
+no messages match · most replies first`,
+    },
+  },
+  {
+    name: "a terminal gets color, links, and lines wrapped to its width",
+    argv: ["search", "A", "--threads", "--in", "g"],
+    term: { color: true, links: true, width: 24 },
+    expect: {
+      out: `${t.dim("2 threads · showing 2 · most messages first · in g")}
+
+${t.dim("2026-01-02")}  ${osc("https://github.com/o/r/issues/1", "A crash")}
+    ${t.dim("5 messages")}  ${t.dim("g:1")}
+
+
+${t.dim("2026-01-03")}  ${osc("https://github.com/o/r/issues/2", "Other")}
+    ${t.dim("1 message")}  ${t.dim("g:2")}
+  Mentions ${t.primary("A")} here.
+
+${t.dim(read.thread)}`,
     },
   },
   {
@@ -434,14 +515,36 @@ F`,
   },
   {
     name: "a search across index files",
-    argv: ["messages", "A", "--in", "g,h"],
+    argv: ["search", "A", "--in", "g,h"],
     expect: {
       error: `a search reads one index file, but these sources live in 2: g in ${Config.index(dir)}; h in ${path.join(dir, "h.sqlite")}; search them separately`,
     },
   },
   {
+    name: "a query on a thread column leaves messages out",
+    argv: ["search", "title:crash"],
+    expect: {
+      out: `1 thread · showing 1 · most messages first
+
+2026-01-02  A crash  5 messages  g:1
+  https://github.com/o/r/issues/1
+
+${read.thread}`,
+    },
+  },
+  {
+    name: "a query on a thread column fails for messages asked for",
+    argv: ["search", "title:crash", "--messages"],
+    expect: { error: "no such column: title" },
+  },
+  {
+    name: "a thread to search in has no threads to give",
+    argv: ["search", "A", "--threads", "--thread", "g:1"],
+    expect: { error: "--thread searches messages" },
+  },
+  {
     name: "a bad query",
-    argv: ["threads", '"'],
+    argv: ["search", '"'],
     expect: { error: 'bad FTS5 query "\\"": unterminated string; quote words' },
   },
   {
@@ -478,7 +581,13 @@ Testing.each("read", tests, async (it) => {
     errors.push(error instanceof Error ? error.message : String(error));
   });
   const run = Core.deps();
-  const d: Shared.Deps = { config, clock: run.clock, run, tty: false };
+  const d: Shared.Deps = {
+    config,
+    clock: run.clock,
+    run,
+    tty: false,
+    term: it.term ?? Render.plain,
+  };
   await build(Cli.def(d))
     .parseAsync(it.argv)
     .finally(() => {

@@ -1,8 +1,10 @@
+import { defaultTheme as t } from "@spader/zargs";
 import type { Search as HnSearch } from "@spigot/core/hn/search";
 import { Thread as HnThread } from "@spigot/core/hn/thread";
 import type { Provider } from "@spigot/core/provider";
 import type { Run } from "@spigot/core/run";
 import type { Search } from "@spigot/core/search";
+import type { Snippet } from "@spigot/core/snippet";
 import type { Store } from "@spigot/core/store";
 import { Thread } from "@spigot/core/thread";
 
@@ -205,10 +207,177 @@ export namespace Render {
     ].join("\n");
   }
 
+  // What stdout can show. Colors and hyperlinks are for a terminal, and so is
+  // wrapping to its width; piped output, which agents read, stays plain.
+  export type Term = { color: boolean; links: boolean; width: number | null };
+
+  export const plain: Term = { color: false, links: false, width: null };
+
+  export const term = (
+    out: { isTTY?: boolean; columns?: number },
+    color: boolean,
+  ): Term =>
+    out.isTTY === true
+      ? { color, links: true, width: out.columns ?? 80 }
+      : plain;
+
+  type Paint = (text: string) => string;
+
+  const bare: Paint = (text) => text;
+
+  // A stretch of a line and how it is painted. Only prose (titles, snippets)
+  // wraps between its words; a fact like a date or a count stays whole.
+  type Seg = { text: string; paint: Paint; prose: boolean };
+
+  const seg = (text: string, paint: Paint = bare): Seg => ({
+    text,
+    paint,
+    prose: false,
+  });
+
+  const prose = (text: string, paint: Paint = bare): Seg => ({
+    text,
+    paint,
+    prose: true,
+  });
+
+  type Ink = {
+    term: Term;
+    dim: Paint;
+    hit: Paint;
+    place: Paint;
+    who: Paint;
+    link: (url: string | null) => Paint;
+  };
+
+  // Control characters would reach the terminal as commands.
+  const clean = (text: string): string =>
+    text.replace(/\t/g, " ").replace(/[\x00-\x1f\x7f]/g, "");
+
+  const osc =
+    (url: string): Paint =>
+    (text) =>
+      `\x1b]8;;${clean(url)}\x1b\\${text}\x1b]8;;\x1b\\`;
+
+  function ink(term: Term): Ink {
+    const on = (paint: Paint): Paint => (term.color ? paint : bare);
+    return {
+      term,
+      dim: on(t.dim),
+      hit: on(t.primary),
+      place: on(t.link),
+      who: on(t.arg),
+      link: (url) => (term.links && url !== null ? osc(url) : bare),
+    };
+  }
+
+  const both =
+    (outer: Paint, inner: Paint): Paint =>
+    (text) =>
+      outer(inner(text));
+
+  // A word is the pieces between two runs of spaces, so its paint can change
+  // midway, as it does where a hit is part of a word.
+  type Word = { gap: Seg[]; word: Seg[] };
+
+  function parts(s: Seg): string[] {
+    const text = clean(s.text);
+    return s.prose || text.trim() === "" ? text.split(/( +)/) : [text];
+  }
+
+  function words(segs: Seg[]): Word[] {
+    const out: Word[] = [];
+    const state: Word = { gap: [], word: [] };
+    for (const s of segs)
+      for (const part of parts(s)) {
+        if (part === "") continue;
+        const space = part.startsWith(" ");
+        if (space && state.word.length > 0) {
+          out.push({ gap: state.gap, word: state.word });
+          state.gap = [];
+          state.word = [];
+        }
+        (space ? state.gap : state.word).push({ ...s, text: part });
+      }
+    if (state.word.length > 0) out.push({ gap: state.gap, word: state.word });
+    return out;
+  }
+
+  const wide = (segs: Seg[]): number =>
+    segs.reduce((n, s) => n + Bun.stringWidth(s.text), 0);
+
+  // Fills rows up to their room, breaking only at spaces, which the break
+  // drops; a word wider than a row gets a row to itself.
+  function fill(list: Word[], first: number, rest: number): Seg[][] {
+    const rows: Seg[][] = [[]];
+    const state = { room: first };
+    for (const [i, { gap, word }] of list.entries()) {
+      const need = wide(word);
+      if (i === 0) {
+        rows[0]!.push(...word);
+        state.room -= need;
+      } else if (wide(gap) + need <= state.room) {
+        rows.at(-1)!.push(...gap, ...word);
+        state.room -= wide(gap) + need;
+      } else {
+        rows.push([...word]);
+        state.room = rest - need;
+      }
+    }
+    return rows;
+  }
+
+  // Neighbours painted alike are painted as one, so a link spans the spaces
+  // between its words.
+  function draw(row: Seg[]): string {
+    const runs: Seg[] = [];
+    for (const s of row) {
+      const last = runs.at(-1);
+      if (last?.paint === s.paint)
+        runs[runs.length - 1] = { ...last, text: last.text + s.text };
+      else runs.push(s);
+    }
+    return runs.map((r) => r.paint(r.text)).join("");
+  }
+
+  // A line at an indent. On a terminal it wraps at spaces to the width, each
+  // continuation at hang; elsewhere it stays one line.
+  function lay(o: Term, indent: number, segs: Seg[], hang = indent): string {
+    const width = o.width ?? Infinity;
+    return fill(words(segs), width - indent, width - hang)
+      .map((row, i) => " ".repeat(i === 0 ? indent : hang) + draw(row))
+      .join("\n");
+  }
+
+  const fields = (segs: Seg[]): Seg[] =>
+    segs.flatMap((s, i) => (i === 0 ? [s] : [seg("  "), s]));
+
+  // Results sit two blank lines apart, the first one under its summary.
+  const spaced = (results: string[][]): string[] =>
+    results.flatMap((r, i) => [...(i === 0 ? [""] : ["", ""]), ...r]);
+
+  // A snippet, wrapped as a block under the line it belongs to.
+  function quote(line: Snippet.Line, indent: number, ink: Ink): string[] {
+    if (line.spans.length === 0) return [];
+    return [
+      lay(ink.term, indent, [
+        ...(line.head ? [seg("…", ink.dim)] : []),
+        ...line.spans.map((s) => prose(s.text, s.hit ? ink.hit : bare)),
+        ...(line.tail ? [seg("…", ink.dim)] : []),
+      ]),
+    ];
+  }
+
+  // A hit under its thread: its bar and facts, then its snippet.
+  function hit(facts: Seg[], snippet: Snippet.Line, ink: Ink): string[] {
+    return [
+      lay(ink.term, 2, [seg("▌", ink.dim), seg(" "), ...fields(facts)], 6),
+      ...quote(snippet, 4, ink),
+    ];
+  }
+
   const day = (ms: number | null): string =>
     ms === null ? "unknown date" : when(ms).slice(0, 10);
-
-  const flat = (text: string): string => text.replace(/\s+/g, " ").trim();
 
   const filters = (o: Search.Filter) => [
     ...(o.since === undefined ? [] : [`since ${day(o.since)}`]),
@@ -216,26 +385,48 @@ export namespace Render {
     ...(o.bots ? ["bots included"] : []),
   ];
 
-  function headline(h: Search.Head): string {
+  // On a terminal a thread's title leads to its page.
+  function headline(h: Search.Head, link: Link, ink: Ink): string {
+    return lay(
+      ink.term,
+      0,
+      fields([
+        seg(day(h.time), ink.dim),
+        ...some(h.container).map((c) => seg(c, ink.place)),
+        prose(
+          h.title ?? "[untitled]",
+          ink.link(link(h.source, { thread: h.id }) ?? h.link),
+        ),
+        seg(count(h.replies, "message", "messages"), ink.dim),
+        seg(ref(h.source, h.id), ink.dim),
+      ]),
+      4,
+    );
+  }
+
+  // A link the thread carries, like a story's url, is always shown; its page
+  // only off a terminal, where the title cannot lead there.
+  function pages(h: Search.Head, link: Link, ink: Ink): string[] {
     return [
-      ref(h.source, h.id),
-      ...some(h.container),
-      day(h.time),
-      count(h.replies, "message", "messages"),
-      h.title ?? "[untitled]",
-    ].join("  ");
+      ...some(h.link).map((l) => `  ${ink.place(l)}`),
+      ...(ink.term.links
+        ? []
+        : some(link(h.source, { thread: h.id })).map((l) => `  ${l}`)),
+    ];
   }
 
   const sorts = {
     top: "most messages first",
+    rank: "best match first",
     new: "newest first",
   };
 
-  export function threads(
+  function threads(
     r: Search.Threads,
     o: Search.ThreadOptions,
     link: Link,
-  ): string {
+    ink: Ink,
+  ): string[] {
     const summary = [
       r.total === 0
         ? "no threads match"
@@ -243,17 +434,16 @@ export namespace Render {
       sorts[o.sort],
       ...filters(o),
     ].join(" · ");
-    const rows = r.rows.flatMap((h) => [
-      headline(h),
-      ...some(h.link).map((l) => `  ${l}`),
-      ...some(link(h.source, { thread: h.id })).map((l) => `  ${l}`),
-      ...some(h.snippet).map((s) => `  ${flat(s)}`),
-    ]);
-    const hint =
-      r.rows.length === 0
-        ? []
-        : ["", "spigot thread <ref> reads a thread and its messages"];
-    return [summary, "", ...rows, ...hint].join("\n");
+    return [
+      ink.dim(summary),
+      ...spaced(
+        r.rows.map((h) => [
+          headline(h, link, ink),
+          ...pages(h, link, ink),
+          ...(h.snippet === null ? [] : quote(h.snippet, 2, ink)),
+        ]),
+      ),
+    ];
   }
 
   const orders = {
@@ -262,13 +452,13 @@ export namespace Render {
     new: "newest first",
   };
 
-  function more(g: Search.Group, o: Search.MessageOptions): string[] {
+  function more(g: Search.Group, o: Search.MessageOptions, ink: Ink): string[] {
     const rest = g.total - g.hits.length;
     if (rest <= 0) return [];
     if (o.in !== undefined || g.thread === null)
-      return [`  [+${rest} more: raise -n]`];
+      return [`  ${ink.dim(`[+${rest} more: raise -n]`)}`];
     const args = [
-      "spigot messages",
+      "spigot search",
       shell(o.query),
       "--thread",
       ref(g.source, g.thread),
@@ -276,42 +466,63 @@ export namespace Render {
       ...(o.sort === "top" ? [] : ["--sort", o.sort]),
       ...(o.bots ? ["--bots"] : []),
     ];
-    return [`  [+${rest} more: ${args.join(" ")}]`];
+    return [`  ${ink.dim(`[+${rest} more: ${args.join(" ")}]`)}`];
   }
 
   function group(
     g: Search.Group,
     o: Search.MessageOptions,
     link: Link,
+    ink: Ink,
   ): string[] {
     const head =
       g.head !== null
-        ? headline(g.head)
-        : g.thread === null
-          ? `${g.source}  [in no thread]`
-          : `${ref(g.source, g.thread)}  [thread not held]`;
-    const hits = g.hits.flatMap((h) => [
-      `  ▌ ${[
-        ref(g.source, h.id),
-        h.by ?? "[unknown]",
-        day(h.time),
-        ...(h.replies > 0 ? [count(h.replies, "reply", "replies")] : []),
-      ].join("  ")}`,
-      ...some(
+        ? [headline(g.head, link, ink)]
+        : [
+            lay(
+              ink.term,
+              0,
+              fields([
+                seg(
+                  g.thread === null ? "[in no thread]" : "[thread not held]",
+                  ink.dim,
+                ),
+                seg(
+                  g.thread === null ? g.source : ref(g.source, g.thread),
+                  ink.dim,
+                ),
+              ]),
+            ),
+          ];
+    const hits = g.hits.flatMap((h) => {
+      const page =
         g.thread === null
           ? null
-          : link(g.source, { thread: g.thread, message: h.id }),
-      ).map((l) => `    ${l}`),
-      `    ${flat(h.snippet)}`,
-    ]);
-    return ["", head, ...hits, ...more(g, o)];
+          : link(g.source, { thread: g.thread, message: h.id });
+      const facts = [
+        seg(day(h.time), ink.dim),
+        seg(h.by ?? "[unknown]", ink.who),
+        ...(h.replies > 0
+          ? [seg(count(h.replies, "reply", "replies"), ink.dim)]
+          : []),
+        seg(ref(g.source, h.id), both(ink.link(page), ink.dim)),
+      ];
+      const [top, ...rest] = hit(facts, h.snippet, ink);
+      return [
+        top!,
+        ...(ink.term.links ? [] : some(page).map((l) => `    ${l}`)),
+        ...rest,
+      ];
+    });
+    return [...head, ...hits, ...more(g, o, ink)];
   }
 
-  export function messages(
+  function messages(
     r: Search.Messages,
     o: Search.MessageOptions,
     link: Link,
-  ): string {
+    ink: Ink,
+  ): string[] {
     const shown = r.groups.reduce((n, g) => n + g.hits.length, 0);
     const summary = [
       r.total === 0
@@ -320,17 +531,42 @@ export namespace Render {
       orders[o.sort],
       ...filters(o),
     ].join(" · ");
-    const hint =
-      shown === 0
-        ? []
-        : [
-            "",
-            "spigot message <ref> reads a message with its thread, parents, and replies",
-          ];
     return [
-      summary,
-      ...r.groups.flatMap((g) => group(g, o, link)),
-      ...hint,
+      ink.dim(summary),
+      ...spaced(r.groups.map((g) => group(g, o, link, ink))),
+    ];
+  }
+
+  export type Found = {
+    threads: Search.Threads | null;
+    messages: Search.Messages | null;
+  };
+
+  const reads = {
+    thread: "spigot thread <ref> reads a thread and its messages",
+    message:
+      "spigot message <ref> reads a message with its thread, parents, and replies",
+  };
+
+  export function search(
+    r: Found,
+    o: Search.MessageOptions,
+    link: Link,
+    term: Term,
+  ): string {
+    const i = ink(term);
+    const hits = r.messages?.groups.reduce((n, g) => n + g.hits.length, 0);
+    const sections = [
+      ...(r.threads === null ? [] : [threads(r.threads, o, link, i)]),
+      ...(r.messages === null ? [] : [messages(r.messages, o, link, i)]),
+    ];
+    const hints = [
+      ...((r.threads?.rows.length ?? 0) > 0 ? [reads.thread] : []),
+      ...((hits ?? 0) > 0 ? [reads.message] : []),
+    ];
+    return [
+      ...sections.flatMap((s, n) => (n === 0 ? s : ["", "", ...s])),
+      ...(hints.length === 0 ? [] : ["", ...hints.map(i.dim)]),
     ].join("\n");
   }
 
@@ -345,19 +581,24 @@ export namespace Render {
 
   const since = (ms?: number) => (ms === undefined ? [] : [`since ${day(ms)}`]);
 
-  function story(s: HnSearch.Story): string {
-    return [
-      s.id,
-      ...(s.type === "story" ? [] : [s.type ?? "[untyped]"]),
-      day(s.time),
-      count(s.score ?? 0, "point", "points"),
-      ...(s.descendants === null
-        ? []
-        : [count(s.descendants, "comment", "comments")]),
-      ...(s.dead === 1 ? ["[dead]"] : []),
-      ...(s.deleted === 1 ? ["[deleted]"] : []),
-      s.title ?? "[untitled]",
-    ].join("  ");
+  function story(s: HnSearch.Story, ink: Ink): string {
+    return lay(
+      ink.term,
+      0,
+      fields([
+        seg(day(s.time), ink.dim),
+        ...(s.type === "story" ? [] : [seg(s.type ?? "[untyped]", ink.place)]),
+        prose(s.title ?? "[untitled]", ink.link(s.link)),
+        seg(count(s.score ?? 0, "point", "points"), ink.dim),
+        ...(s.descendants === null
+          ? []
+          : [seg(count(s.descendants, "comment", "comments"), ink.dim)]),
+        ...(s.dead === 1 ? [seg("[dead]", ink.dim)] : []),
+        ...(s.deleted === 1 ? [seg("[deleted]", ink.dim)] : []),
+        seg(String(s.id), ink.dim),
+      ]),
+      4,
+    );
   }
 
   const points = {
@@ -368,7 +609,9 @@ export namespace Render {
   export function stories(
     r: HnSearch.Stories,
     o: HnSearch.StoryOptions & Picked,
+    term: Term,
   ): string {
+    const i = ink(term);
     const summary = [
       r.total === 0
         ? "no stories match"
@@ -378,26 +621,29 @@ export namespace Render {
       ...(o.min > 0 ? [`≥ ${count(o.min, "point", "points")}`] : []),
       ...(o.dead ? ["dead and deleted included"] : []),
     ].join(" · ");
-    const rows = r.rows.flatMap((s) => [
-      story(s),
-      ...some(s.link).map((l) => `  ${l}`),
-      ...some(s.snippet).map((x) => `  ${flat(x)}`),
-    ]);
+    const rows = spaced(
+      r.rows.map((s) => [
+        story(s, i),
+        ...some(s.link).map((l) => `  ${i.place(l)}`),
+        ...(s.snippet === null ? [] : quote(s.snippet, 2, i)),
+      ]),
+    );
     const hint =
       r.rows.length === 0
         ? []
-        : ["", `${hn(o, "thread <id>")} reads a story and its comments`];
-    return [summary, "", ...rows, ...hint].join("\n");
+        : ["", i.dim(`${hn(o, "thread <id>")} reads a story and its comments`)];
+    return [i.dim(summary), ...rows, ...hint].join("\n");
   }
 
   function rest(
     g: HnSearch.Group,
     o: HnSearch.CommentOptions & Picked,
+    ink: Ink,
   ): string[] {
     const left = g.total - g.hits.length;
     if (left <= 0) return [];
     if (o.in !== undefined || g.thread === null)
-      return [`  [+${left} more: raise -n]`];
+      return [`  ${ink.dim(`[+${left} more: raise -n]`)}`];
     const args = [
       "comments",
       shell(o.query),
@@ -406,33 +652,50 @@ export namespace Render {
       ...(o.since === undefined ? [] : ["-s", day(o.since)]),
       ...(o.sort === "top" ? [] : ["--sort", o.sort]),
     ];
-    return [`  [+${left} more: ${hn(o, ...args)}]`];
+    return [`  ${ink.dim(`[+${left} more: ${hn(o, ...args)}]`)}`];
   }
 
   function discussion(
     g: HnSearch.Group,
     o: HnSearch.CommentOptions & Picked,
+    ink: Ink,
   ): string[] {
     const head =
       g.story !== null
-        ? story(g.story)
-        : `${g.thread ?? "?"}  [story not in the database]`;
-    const hits = g.hits.flatMap((h) => [
-      `  ▌ ${[
-        h.id,
-        h.by ?? "[unknown]",
-        day(h.time),
-        ...(h.replies > 0 ? [count(h.replies, "reply", "replies")] : []),
-      ].join("  ")}`,
-      `    ${flat(h.snippet)}`,
-    ]);
-    return ["", head, ...hits, ...rest(g, o)];
+        ? [story(g.story, ink)]
+        : [
+            lay(
+              ink.term,
+              0,
+              fields([
+                seg("[story not in the database]", ink.dim),
+                seg(String(g.thread ?? "?"), ink.dim),
+              ]),
+            ),
+          ];
+    const hits = g.hits.flatMap((h) =>
+      hit(
+        [
+          seg(day(h.time), ink.dim),
+          seg(h.by ?? "[unknown]", ink.who),
+          ...(h.replies > 0
+            ? [seg(count(h.replies, "reply", "replies"), ink.dim)]
+            : []),
+          seg(String(h.id), ink.dim),
+        ],
+        h.snippet,
+        ink,
+      ),
+    );
+    return [...head, ...hits, ...rest(g, o, ink)];
   }
 
   export function comments(
     r: HnSearch.Comments,
     o: HnSearch.CommentOptions & Picked,
+    term: Term,
   ): string {
+    const i = ink(term);
     const shown = r.groups.reduce((n, g) => n + g.hits.length, 0);
     const summary = [
       r.total === 0
@@ -446,11 +709,13 @@ export namespace Render {
         ? []
         : [
             "",
-            `${hn(o, "thread <id>")} reads a comment with its story, parents, and replies`,
+            i.dim(
+              `${hn(o, "thread <id>")} reads a comment with its story, parents, and replies`,
+            ),
           ];
     return [
-      summary,
-      ...r.groups.flatMap((g) => discussion(g, o)),
+      i.dim(summary),
+      ...spaced(r.groups.map((g) => discussion(g, o, i))),
       ...hint,
     ].join("\n");
   }

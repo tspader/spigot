@@ -13,6 +13,7 @@ export namespace Shared {
     clock: Clock.Source;
     run: Run.Deps;
     tty: boolean;
+    term: Render.Term;
   };
 
   export type Argv = Record<string, unknown>;

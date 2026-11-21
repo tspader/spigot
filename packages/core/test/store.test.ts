@@ -534,8 +534,10 @@ Testing.each("Store sources", aparts, (it) => {
 
 type Count = {
   name: string;
-  writes: Store.Batch[];
+  writes: (Store.Batch | "clear")[];
   other?: Store.Batch;
+  // Opened again from a file made before counts were kept.
+  before?: true;
   expect: Store.Written;
 };
 
@@ -562,12 +564,47 @@ const counts: Count[] = [
     other: full,
     expect: { threads: 1, messages: 0 },
   },
+  {
+    name: "a clear zeroes the count",
+    writes: [full, "clear"],
+    other: full,
+    expect: none,
+  },
+  {
+    name: "a cleared source counts what it takes again",
+    writes: [full, "clear", changed],
+    expect: { threads: 1, messages: 1 },
+  },
+  {
+    name: "a file made before counts were kept is counted when opened",
+    writes: [
+      {
+        threads: [thread({ id: 1 }), thread({ id: 2 })],
+        messages: [message({ id: 1 })],
+      },
+    ],
+    other: full,
+    before: true,
+    expect: { threads: 2, messages: 1 },
+  },
 ];
 
+function reopen(at: Store.Scope, name: string): Store.Scope {
+  const file = path.join(dir, "count", `${name.replaceAll(" ", "-")}.sqlite`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.rmSync(file, { force: true });
+  at.db.exec("drop table counts");
+  at.db.query<unknown, [string]>("vacuum into ?").run(file);
+  return Store.find(Store.open(file), "a");
+}
+
 Testing.each("Store.count", counts, (it) => {
-  const at = Testing.scope();
-  Testing.scope(it.other, "b", at.db);
-  for (const batch of it.writes) Store.write(at, batch);
+  const first = Testing.scope();
+  Testing.scope(it.other, "b", first.db);
+  for (const step of it.writes)
+    if (step === "clear") Store.clear(first);
+    else Store.write(first, step);
+  const at = it.before ? reopen(first, it.name) : first;
   expect({
     threads: Store.count(at, "threads"),
     messages: Store.count(at, "messages"),

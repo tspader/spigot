@@ -1,5 +1,6 @@
 import { Fail } from "../fail";
 import { Search as Core } from "../search";
+import { Snippet } from "../snippet";
 import type { Store } from "../store";
 
 export namespace Search {
@@ -14,7 +15,7 @@ export namespace Search {
     descendants: number | null;
     dead: number;
     deleted: number;
-    snippet: string | null;
+    snippet: Snippet.Line | null;
   };
 
   export type Hit = Core.Hit;
@@ -94,15 +95,15 @@ export namespace Search {
         limit: o.limit,
       });
     const text = at.db.query<
-      { snippet: string },
+      { text: string | null },
       { match: string; key: number }
-    >(Core.snip("threads_fts", 1));
+    >(Snippet.query("threads_fts", 1));
     return {
       rows: rows.map(({ key, total: _, ...row }) => {
-        const found = text.get({ match, key })?.snippet ?? "";
+        const found = text.get({ match, key })?.text ?? null;
         return {
           ...row,
-          snippet: found.includes(Core.mark.open) ? found : null,
+          snippet: Snippet.marked(found) ? Snippet.line(found) : null,
         };
       }),
       total: rows[0]?.total ?? 0,
@@ -211,9 +212,9 @@ export namespace Search {
         limit: o.limit,
       });
     const text = at.db.query<
-      { snippet: string },
+      { text: string | null },
       { match: string; key: number }
-    >(Core.snip("messages_fts", 0));
+    >(Snippet.query("messages_fts", 0));
     const lead = head(at);
     const groups = new Map<Store.Id | null, Group>();
     for (const row of rows) {
@@ -228,7 +229,7 @@ export namespace Search {
         by: row.by,
         time: row.time,
         replies: row.replies,
-        snippet: text.get({ match, key: row.key })?.snippet ?? "",
+        snippet: Snippet.line(text.get({ match, key: row.key })?.text ?? ""),
       });
       groups.set(row.thread, group);
     }

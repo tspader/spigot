@@ -7,6 +7,8 @@ export namespace Keep {
 
   export type Bad = { kind: string; id: Store.Id; reason: string };
 
+  // Only payloads that could not be read are indexed, so listing them reads
+  // none of the rest.
   export const tables = `
 create table if not exists kept (
   kind  text not null,
@@ -15,6 +17,7 @@ create table if not exists kept (
   error text,
   primary key (kind, id)
 ) without rowid;
+create index if not exists kept_bad on kept(kind, id) where error is not null;
 `;
 
   const key = (at: { kind: string; id: Store.Id }) =>

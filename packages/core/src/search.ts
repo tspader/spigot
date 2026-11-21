@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { Fail } from "./fail";
+import { Snippet } from "./snippet";
 import { Store } from "./store";
 
 export namespace Search {
@@ -12,7 +13,7 @@ export namespace Search {
     title: string | null;
     link: string | null;
     replies: number;
-    snippet: string | null;
+    snippet: Snippet.Line | null;
   };
 
   export type Hit = {
@@ -20,7 +21,7 @@ export namespace Search {
     by: string | null;
     time: number | null;
     replies: number;
-    snippet: string;
+    snippet: Snippet.Line;
   };
 
   export type Group = {
@@ -43,7 +44,7 @@ export namespace Search {
     sources?: string[];
   };
 
-  export type ThreadOptions = Filter & { sort: "top" | "new" };
+  export type ThreadOptions = Filter & { sort: "top" | "rank" | "new" };
 
   export type In = { source: string; thread: Store.Id };
 
@@ -53,10 +54,6 @@ export namespace Search {
   };
 
   export const defaults = { limit: 20, per: 3 };
-
-  export const mark = { open: "«", close: "»" };
-
-  const tokens = 48;
 
   const days = { d: 1, w: 7, m: 30, y: 365 } as const;
 
@@ -112,10 +109,6 @@ export namespace Search {
       ? null
       : JSON.stringify(sources.map((name) => Store.find(db, name).source));
 
-  export const snip = (table: string, column: number) =>
-    `select snippet(${table}, ${column}, '${mark.open}', '${mark.close}', '…', ${tokens}) as snippet
-     from ${table} where ${table} match $match and rowid = $key`;
-
   const size = (at: string) =>
     `(select count(*) from messages m where m.source = ${at}.source and m.thread = ${at}.id)`;
 
@@ -142,6 +135,7 @@ export namespace Search {
 
   const sorts = {
     top: "replies desc, time desc, key desc",
+    rank: "rank, time desc, key desc",
     new: "time desc, key desc",
   };
 
@@ -154,7 +148,8 @@ export namespace Search {
     const rows = db
       .query<Row, Params>(
         `with hits as (
-           select t.key, t.source, t.id, t.container, t.author, t.title, t.link, ${start("t")} as time
+           select t.key, t.source, t.id, t.container, t.author, t.title, t.link, ${start("t")} as time,
+             threads_fts.rank as rank
            from threads_fts join threads t on t.key = threads_fts.rowid
            left join authors a on a.source = t.source and a.id = t.author
            where threads_fts match $match
@@ -181,17 +176,18 @@ export namespace Search {
         bots: o.bots,
         limit: o.limit,
       });
-    const text = db.query<{ snippet: string }, { match: string; key: number }>(
-      snip("threads_fts", 1),
-    );
+    const text = db.query<
+      { text: string | null },
+      { match: string; key: number }
+    >(Snippet.query("threads_fts", 1));
     const source = names(db);
     return {
       rows: rows.map(({ key, total: _, ...row }) => {
-        const found = text.get({ match, key })?.snippet ?? "";
+        const found = text.get({ match, key })?.text ?? null;
         return {
           ...row,
           source: source.get(row.source) ?? "?",
-          snippet: found.includes(mark.open) ? found : null,
+          snippet: Snippet.marked(found) ? Snippet.line(found) : null,
         };
       }),
       total: rows[0]?.total ?? 0,
@@ -313,9 +309,10 @@ export namespace Search {
         per: scope === null ? defaults.per : o.limit,
         limit: o.limit,
       });
-    const text = db.query<{ snippet: string }, { match: string; key: number }>(
-      snip("messages_fts", 0),
-    );
+    const text = db.query<
+      { text: string | null },
+      { match: string; key: number }
+    >(Snippet.query("messages_fts", 0));
     const source = names(db);
     const lead = head(db, source);
     const groups = new Map<string, Group>();
@@ -333,7 +330,7 @@ export namespace Search {
         by: row.by,
         time: row.time,
         replies: row.replies,
-        snippet: text.get({ match, key: row.key })?.snippet ?? "",
+        snippet: Snippet.line(text.get({ match, key: row.key })?.text ?? ""),
       });
       groups.set(at, group);
     }

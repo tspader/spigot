@@ -6,6 +6,7 @@ import { Http } from "@spigot/core/http";
 import { Limit } from "@spigot/core/limit";
 import { Cli } from "./cli";
 import { Config } from "./config";
+import { Render } from "./render";
 import { Shared } from "./shared";
 
 async function main() {
@@ -26,6 +27,7 @@ async function main() {
       signal: stop.signal,
     },
     tty: process.stderr.isTTY === true,
+    term: Render.term(process.stdout, process.env.NO_COLOR === undefined),
   };
   await build(Cli.def(d)).parseAsync();
 }
