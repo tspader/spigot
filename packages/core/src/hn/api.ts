@@ -31,6 +31,7 @@ export namespace Api {
     const result = schema.safeParse(await http.json({ url, headers }));
     if (result.success) return result.data;
     throw new Fail.Error("bad-response", {
+      method: "GET",
       url,
       reason: z.prettifyError(result.error),
     });

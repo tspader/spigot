@@ -15,7 +15,17 @@ export namespace Http {
     signal: AbortSignal;
   };
 
-  export type Request = { url: string; headers?: Record<string, string> };
+  // A request with a body is a POST. A host that keeps more than one quota
+  // for a credential names the one a request counts against as its bucket.
+  export type Request = {
+    url: string;
+    headers?: Record<string, string>;
+    body?: string;
+    bucket?: string;
+  };
+
+  export const method = (request: Request): string =>
+    request.body === undefined ? "GET" : "POST";
 
   export type Client = { json: (request: Request) => Promise<unknown> };
 
@@ -74,7 +84,9 @@ export namespace Http {
 
   const once = (d: Deps, gate: Limit.Gate, request: Request) =>
     fetch(request.url, {
+      method: method(request),
       headers: request.headers,
+      body: request.body,
       signal: AbortSignal.any([
         d.signal,
         AbortSignal.timeout(d.options.timeout),
@@ -84,9 +96,11 @@ export namespace Http {
       .catch((error: Error): Got => ({ kind: "retry", reason: error.message }));
 
   // Every wait ends early when the run is stopped.
-  function rest(d: Deps, url: string, ms: number): Promise<void> {
+  type At = { method: string; url: string };
+
+  function rest(d: Deps, at: At, ms: number): Promise<void> {
     return new Promise((resolve, reject) => {
-      const stop = () => reject(new Fail.Error("stopped", { url }));
+      const stop = () => reject(new Fail.Error("stopped", at));
       if (d.signal.aborted) return stop();
       if (ms <= 0) return resolve();
       d.signal.addEventListener("abort", stop, { once: true });
@@ -99,30 +113,30 @@ export namespace Http {
 
   // A rate limit is waited out however long it is and never uses up a try.
   async function json(d: Deps, request: Request): Promise<unknown> {
-    const { url } = request;
+    const at = { method: method(request), url: request.url };
     const gate = Limit.gate(
       d.gates,
-      Limit.bucket(url, request.headers?.authorization),
+      Limit.bucket(at.url, request.headers?.authorization, request.bucket),
       d.pace,
     );
     const state = { n: 0 };
     while (true) {
-      await rest(d, url, Limit.reserve(gate, d.clock.now()));
+      await rest(d, at, Limit.reserve(gate, d.clock.now()));
       const got = await once(d, gate, request);
       if (got.kind === "ok") return got.value;
       if (got.kind === "bad")
-        throw new Fail.Error("bad-response", { url, reason: got.reason });
+        throw new Fail.Error("bad-response", { ...at, reason: got.reason });
       if (got.kind === "fatal")
-        throw new Fail.Error("http", { url, reason: got.reason });
+        throw new Fail.Error("http", { ...at, reason: got.reason });
       if (got.kind === "wait") {
-        await rest(d, url, got.ms);
+        await rest(d, at, got.ms);
         continue;
       }
-      if (d.signal.aborted) throw new Fail.Error("stopped", { url });
+      if (d.signal.aborted) throw new Fail.Error("stopped", at);
       state.n += 1;
       if (state.n >= d.options.tries)
-        throw new Fail.Error("http", { url, reason: got.reason });
-      await rest(d, url, d.options.delay * 2 ** (state.n - 1));
+        throw new Fail.Error("http", { ...at, reason: got.reason });
+      await rest(d, at, d.options.delay * 2 ** (state.n - 1));
     }
   }
 

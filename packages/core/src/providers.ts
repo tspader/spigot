@@ -1,5 +1,6 @@
 import { Fail } from "./fail";
-import { Github } from "./github/github";
+import { Discussion } from "./github/discussion/discussion";
+import { Issue } from "./github/issue/issue";
 import { Hn } from "./hn/hn";
 import { Imessage } from "./imessage/imessage";
 import type { Provider } from "./provider";
@@ -7,7 +8,8 @@ import { Zulip } from "./zulip/zulip";
 
 export namespace Providers {
   export const all: Record<string, Provider.Any> = {
-    github: Github.provider(),
+    "github-discussions": Discussion.provider(),
+    "github-issues": Issue.provider(),
     hn: Hn.provider(),
     imessage: Imessage.provider(),
     zulip: Zulip.provider(),

@@ -1,6 +1,6 @@
 import { expect } from "bun:test";
 import type { Database } from "bun:sqlite";
-import { Github } from "../src/github/github";
+import { Issue } from "../src/github/issue/issue";
 import { Keep } from "../src/keep";
 import type { Provider } from "../src/provider";
 import type { Run } from "../src/run";
@@ -37,15 +37,15 @@ const comment = (id: number, extra = {}) => ({
   ...extra,
 });
 
-const config = (api: string): Github.Config => ({ repo: "o/r", api });
+const config = (api: string): Issue.Config => ({ repo: "o/r", api });
 
 // Another run over the bench's index and file, as a later sync would make it,
 // stopped once it has emitted `stop` pages, or failing to write page `fail`.
 function again(
-  b: Testing.Bench<Github.Config>,
-  provider: Provider.Provider<Github.Config>,
+  b: Testing.Bench<Issue.Config>,
+  provider: Provider.Provider<Issue.Config>,
   o: { d?: Run.Deps; stop?: number; fail?: number } = {},
-): Provider.Ctx<Github.Config> {
+): Provider.Ctx<Issue.Config> {
   const halt = new AbortController();
   const d = { ...(o.d ?? Testing.deps()), signal: halt.signal };
   const state = { emitted: 0 };
@@ -174,8 +174,8 @@ const reads: Read[] = [
   },
 ];
 
-Testing.each("Github.read", reads, (it) => {
-  const { batch, bad } = Github.read(it.entries);
+Testing.each("Issue.read", reads, (it) => {
+  const { batch, bad } = Issue.read(it.entries);
   for (const table of Object.keys(it.expect.rows) as (keyof Store.Rows)[])
     expect(batch[table]).toEqual(it.expect.rows[table]!);
   expect(bad.map((b) => [b.kind, b.id])).toEqual(it.expect.bad ?? []);
@@ -419,10 +419,10 @@ const tails: Tail[] = [
   },
 ];
 
-Testing.each("Github paging", tails, async (it) => {
+Testing.each("Issue paging", tails, async (it) => {
   const state: Testing.Github = { issues: [], comments: [] };
   const fake = Testing.github(state);
-  const provider = Github.provider({ page: it.page ?? 10, chunk: 10 });
+  const provider = Issue.provider({ page: it.page ?? 10, chunk: 10 });
   const b = Testing.bench(provider, config(fake.url));
   const runs = async () => {
     const hits: string[][] = [];
@@ -493,7 +493,7 @@ const metered: Metered[] = [
   },
 ];
 
-Testing.each("Github under a quota", metered, async (it) => {
+Testing.each("Issue under a quota", metered, async (it) => {
   const d = Testing.deps();
   const meter = Testing.meter(d.clock, it.quota);
   const fake = Testing.github(
@@ -503,7 +503,7 @@ Testing.each("Github under a quota", metered, async (it) => {
     },
     meter,
   );
-  const provider = Github.provider({ page: 2, chunk: 10 });
+  const provider = Issue.provider({ page: 2, chunk: 10 });
   const b = Testing.bench(provider, config(fake.url));
   const runs = async () => {
     await provider.run(again(b, provider, { d, stop: it.stop }));
@@ -642,10 +642,10 @@ const kepts: Kept[] = [
   },
 ];
 
-Testing.each("Github keeping", kepts, async (it) => {
+Testing.each("Issue keeping", kepts, async (it) => {
   const state: Testing.Github = { issues: [], comments: [] };
   const fake = Testing.github(state);
-  const provider = Github.provider({ page: 2, chunk: 2 });
+  const provider = Issue.provider({ page: 2, chunk: 2 });
   const b = Testing.bench(provider, config(fake.url));
   const runs = async () => {
     for (const server of it.runs) {
@@ -687,6 +687,6 @@ const links: Link[] = [
   },
 ];
 
-Testing.each("Github link", links, (it) => {
-  expect(Github.provider().link!(config("http://g"), it.at)).toBe(it.expect);
+Testing.each("Issue link", links, (it) => {
+  expect(Issue.provider().link!(config("http://g"), it.at)).toBe(it.expect);
 });

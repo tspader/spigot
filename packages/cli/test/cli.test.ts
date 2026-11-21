@@ -2,7 +2,7 @@ import { afterAll, expect } from "bun:test";
 import fs from "fs";
 import path from "path";
 import { build } from "@spader/zargs";
-import { Github } from "@spigot/core/github/github";
+import { Issue } from "@spigot/core/github/issue/issue";
 import { Store } from "@spigot/core/store";
 import { Testing as Core } from "@spigot/core/testing";
 import { Cli } from "../src/cli";
@@ -74,7 +74,7 @@ Testing.each("spigot", tests, async (it) => {
     sources: {
       g: {
         name: "g",
-        provider: Github.provider(),
+        provider: Issue.provider(),
         config: { repo: "o/r", api: fake.url },
         index: Config.index(dir),
         file: Config.store(dir, "g"),

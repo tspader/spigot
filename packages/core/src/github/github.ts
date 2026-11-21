@@ -1,163 +1,85 @@
 import { z } from "zod";
-import { Keep } from "../keep";
-import { Provider } from "../provider";
-import { State } from "../state";
-import type { Store } from "../store";
-import { Api } from "./api";
+import { Fail } from "../fail";
+import type { Http } from "../http";
 
 export namespace Github {
-  export const Config = z.strictObject({
-    repo: z.string().regex(/^[^/\s]+\/[^/\s]+$/),
-    token: z.string().min(1).optional(),
-    api: z.url().default("https://api.github.com"),
-  });
-  export type Config = z.infer<typeof Config>;
+  export const Repo = z.string().regex(/^[^/\s]+\/[^/\s]+$/);
 
-  export type Options = { page: number; chunk: number };
+  export const Token = z.string().min(1);
 
-  export const defaults: Options = { page: 100, chunk: 1000 };
+  export const Base = z.url().default("https://api.github.com");
 
-  const blank = (text: string | null | undefined) =>
+  export type At = { api: string; repo: string; token?: string };
+
+  export const blank = (text: string | null | undefined) =>
     text === undefined || text === null || text === "" ? null : text;
 
-  const authors = (user: Api.User | null): Store.Author[] =>
-    user === null
-      ? []
-      : [{ id: user.id, name: user.login, bot: user.type === "Bot" ? 1 : 0 }];
+  const headers = (at: At): Record<string, string> => ({
+    accept: "application/vnd.github+json",
+    "user-agent": "spigot",
+    "x-github-api-version": "2022-11-28",
+    ...(at.token === undefined ? {} : { authorization: `Bearer ${at.token}` }),
+  });
 
-  const readers: Record<string, Keep.Reader> = {
-    issue: Keep.reader(Api.Issue, (i) => ({
-      authors: authors(i.user),
-      threads: [
-        {
-          id: i.number,
-          container: null,
-          author: i.user?.id ?? null,
-          time: Date.parse(i.created_at),
-          title: i.title,
-          text: blank(i.body),
-          link: null,
-        },
-      ],
-    })),
-    comment: Keep.reader(Api.Comment, (c) => ({
-      authors: authors(c.user),
-      messages: [
-        {
-          id: c.id,
-          thread: Number(c.issue_url.split("/").at(-1)),
-          parent: null,
-          author: c.user?.id ?? null,
-          time: Date.parse(c.created_at),
-          text: blank(c.body),
-        },
-      ],
-    })),
-  };
-
-  export type Read = { batch: Store.Rows; bad: Keep.Bad[] };
-
-  export function read(entries: Keep.Entry[]): Read {
-    const { batch, bad } = Keep.read(readers, entries);
-    return { batch, bad };
+  function parse<T>(
+    schema: z.ZodType<T>,
+    value: unknown,
+    at: { method: string; url: string },
+  ): T {
+    const result = schema.safeParse(value);
+    if (result.success) return result.data;
+    throw new Fail.Error("bad-response", {
+      ...at,
+      reason: z.prettifyError(result.error),
+    });
   }
 
-  // GitHub orders and filters on a hidden time that the updated_at it returns
-  // can trail or lead by years, so no row's updated_at is a safe next since.
-  // A jump to a later since is kept only if the last row before it comes back,
-  // which proves nothing between them was skipped; otherwise the crawl turns
-  // the page from where it was.
-  const Jump = z.object({ since: z.string(), anchor: z.number().int() });
+  export async function get<T>(
+    http: Http.Client,
+    at: At,
+    route: string,
+    schema: z.ZodType<T>,
+  ): Promise<T> {
+    const url = `${at.api}/repos/${at.repo}${route}`;
+    const got = await http.json({ url, headers: headers(at) });
+    return parse(schema, got, { method: "GET", url });
+  }
 
-  const Mark = z.object({
-    since: z.string().nullable(),
-    page: z.number().int(),
-    jump: Jump.nullable().default(null),
+  const Reply = z.object({
+    data: z.unknown().optional(),
+    errors: z
+      .array(z.object({ type: z.string().optional(), message: z.string() }))
+      .optional(),
   });
-  type Mark = z.infer<typeof Mark>;
 
-  const Cursor = z.object({ issues: Mark, comments: Mark });
-  type Cursor = z.infer<typeof Cursor>;
-
-  const start: Mark = { since: null, page: 1, jump: null };
-
-  const lists = [
-    ["issues", Api.issues],
-    ["comments", Api.comments],
-  ] as const;
-
-  const later = (a: string | null, b: string | null) =>
-    a === null || (b !== null && b > a) ? b : a;
-
-  const next = (here: Mark, batch: Api.Batch, full: boolean): Mark => {
-    const last = batch.entries.at(-1);
-    const since = later(here.since, batch.top);
-    const step = { since: here.since, page: full ? here.page + 1 : here.page };
-    return last === undefined || since === null || since === here.since
-      ? { ...step, jump: null }
-      : { ...step, jump: { since, anchor: last.id } };
-  };
-
-  const landed = (mark: Mark, batch: Api.Batch): Mark | null => {
-    const { jump } = mark;
-    if (jump === null) return mark;
-    return batch.entries.some((entry) => entry.id === jump.anchor)
-      ? { since: jump.since, page: 1, jump: null }
-      : null;
-  };
-
-  const cursor = "cursor";
-
-  const held = (ctx: Provider.Ctx<Config>): Cursor => {
-    const text = State.get(ctx.db, cursor);
-    return text === null
-      ? { issues: start, comments: start }
-      : Cursor.parse(JSON.parse(text));
-  };
-
-  export const provider = (o: Options = defaults): Provider.Provider<Config> =>
-    Provider.define({
-      name: "github",
-      config: Config,
-      pace: { gap: 1000, keep: 0.2 },
-
-      async run(ctx) {
-        const state = held(ctx);
-        for (const [name, list] of lists) {
-          const pass = { full: true };
-          while (pass.full && !ctx.signal.aborted) {
-            const mark = state[name];
-            const query =
-              mark.jump === null ? mark : { since: mark.jump.since, page: 1 };
-            const batch = await list(ctx.http, ctx.config, {
-              ...query,
-              count: o.page,
-            });
-            const here = landed(mark, batch);
-            if (here === null) state[name] = { ...mark, jump: null };
-            else {
-              pass.full = batch.entries.length === o.page;
-              state[name] = next(here, batch, pass.full);
-            }
-            const { batch: rows, bad } = read(batch.entries);
-            ctx.emit(rows);
-            ctx.db.transaction(() => {
-              Keep.put(ctx.db, batch.entries, bad);
-              State.set(ctx.db, cursor, JSON.stringify(state));
-            })();
-          }
-        }
-      },
-
-      async replay(ctx) {
-        for (const entries of Keep.pages(ctx.db, o.chunk)) {
-          const { batch, bad } = read(entries);
-          ctx.emit(batch);
-          Keep.mark(ctx.db, entries, bad);
-        }
-      },
-
-      link: (config, at) =>
-        `https://github.com/${config.repo}/issues/${at.thread}${at.message === undefined ? "" : `#issuecomment-${at.message}`}`,
-    });
+  // GraphQL counts against its own quota, and answers a refusal with a 200
+  // whose errors say why. A spent quota is one of those, and its headers have
+  // already held the gate until the reset, so asking again waits it out. Every
+  // id comes back in the new format, which old objects do not use by default.
+  export async function graphql<T>(
+    http: Http.Client,
+    at: At,
+    query: string,
+    variables: Record<string, unknown>,
+    schema: z.ZodType<T>,
+  ): Promise<T> {
+    const url = `${at.api}/graphql`;
+    const request = {
+      url,
+      headers: { ...headers(at), "x-github-next-global-id": "1" },
+      body: JSON.stringify({ query, variables }),
+      bucket: "graphql",
+    };
+    const where = { method: "POST", url };
+    while (true) {
+      const reply = parse(Reply, await http.json(request), where);
+      const errors = reply.errors ?? [];
+      if (errors.some((e) => e.type === "RATE_LIMITED")) continue;
+      if (errors.length === 0) return parse(schema, reply.data, where);
+      throw new Fail.Error("bad-response", {
+        ...where,
+        reason: errors.map((e) => e.message).join("; "),
+      });
+    }
+  }
 }

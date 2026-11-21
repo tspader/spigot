@@ -320,7 +320,11 @@ export namespace Testing {
     times: [],
   });
 
-  function spend(meter: Meter): Response | Record<string, string> {
+  type Spent = { refused: boolean; headers: Record<string, string> };
+
+  const unmetered: Spent = { refused: false, headers: {} };
+
+  function spend(meter: Meter): Spent {
     const now = meter.clock.now();
     meter.times.push(now);
     if (now >= meter.reset) {
@@ -335,9 +339,7 @@ export namespace Testing {
       "x-ratelimit-remaining": String(meter.remaining),
       "x-ratelimit-reset": String(meter.reset / 1000),
     };
-    return refused
-      ? Response.json({ message: "M" }, { status: 403, headers })
-      : headers;
+    return { refused, headers };
   }
 
   export function github(state: Github, meter?: Meter): Fake {
@@ -353,8 +355,10 @@ export namespace Testing {
         hits.push(
           `${comments ? "comments" : "issues"} ${since ?? "-"} ${page}`,
         );
-        const headers = meter === undefined ? {} : spend(meter);
-        if (headers instanceof Response) return headers;
+        const { refused, headers } =
+          meter === undefined ? unmetered : spend(meter);
+        if (refused)
+          return Response.json({ message: "M" }, { status: 403, headers });
         const rows: Row[] = comments
           ? state.comments.toSorted((a, b) => a.id - b.id)
           : state.issues.toSorted((a, b) => a.number - b.number);
@@ -364,6 +368,132 @@ export namespace Testing {
           .toSorted((a, b) => key(a).localeCompare(key(b)));
         return Response.json(after.slice((page - 1) * count, page * count), {
           headers,
+        });
+      },
+    });
+    return { url: server.url.origin, hits, stop: () => server.stop(true) };
+  }
+
+  type Node = Record<string, unknown>;
+
+  export type Reply = Node & { id: string; databaseId: number };
+
+  export type Comment = Reply & { replies: Reply[] };
+
+  // Its key stands for the hidden time discussions are ordered by.
+  export type Discussion = Node & {
+    id: string;
+    number: number;
+    key: number;
+    comments: Comment[];
+  };
+
+  export type Discussions = { discussions: Discussion[]; missing?: boolean };
+
+  type Vars = Record<string, unknown>;
+
+  // A discussion's comments and a comment's replies are paged by offset.
+  function window<T>(rows: T[], first: number, after: unknown) {
+    const from = after === null || after === undefined ? 0 : Number(after);
+    const nodes = rows.slice(from, from + first);
+    return {
+      pageInfo: {
+        hasNextPage: from + first < rows.length,
+        endCursor: nodes.length === 0 ? null : String(from + nodes.length),
+      },
+      nodes,
+    };
+  }
+
+  function commented(comments: Comment[], v: Vars, first: number) {
+    const page = window(comments, first, v.after);
+    return {
+      ...page,
+      nodes: page.nodes.map(({ replies, ...comment }) => ({
+        ...comment,
+        replies: window(replies, Number(v.replies), null),
+      })),
+    };
+  }
+
+  // Discussions are paged after a cursor of their key and number, which
+  // reads "<key>/<number>". GraphQL wants a token, and refuses a spent quota
+  // with a 200. Hits read "discussions <after>", "comments <number> <after>",
+  // "replies <id> <after>" and "refused".
+  export function discussions(state: Discussions, meter?: Meter): Fake {
+    const hits: string[] = [];
+    const server = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        if (req.headers.get("authorization") !== "Bearer T")
+          return Response.json({ message: "M" }, { status: 401 });
+        const { variables: v } = (await req.json()) as { variables: Vars };
+        const { refused, headers } =
+          meter === undefined ? unmetered : spend(meter);
+        const reply = (body: unknown) => Response.json(body, { headers });
+        if (refused) {
+          hits.push("refused");
+          return reply({ errors: [{ type: "RATE_LIMITED", message: "M" }] });
+        }
+        const after = (v.after as string | null) ?? "-";
+        if (v.owner !== undefined) {
+          hits.push(`discussions ${after}`);
+          if (state.missing === true)
+            return reply({
+              data: { repository: null },
+              errors: [{ type: "NOT_FOUND", message: "no such repository" }],
+            });
+          const [key, number] =
+            after === "-" ? [] : after.split("/").map(Number);
+          const rows = state.discussions
+            .toSorted((a, b) => a.key - b.key || a.number - b.number)
+            .filter(
+              (d) =>
+                key === undefined ||
+                d.key > key ||
+                (d.key === key && d.number > number!),
+            );
+          const nodes = rows.slice(0, Number(v.first));
+          const last = nodes.at(-1);
+          return reply({
+            data: {
+              repository: {
+                discussions: {
+                  pageInfo: {
+                    hasNextPage: rows.length > nodes.length,
+                    endCursor:
+                      last === undefined ? null : `${last.key}/${last.number}`,
+                  },
+                  nodes: nodes.map(({ key: _, comments, ...d }) => ({
+                    ...d,
+                    comments: commented(
+                      comments,
+                      { ...v, after: null },
+                      Number(v.comments),
+                    ),
+                  })),
+                },
+              },
+            },
+          });
+        }
+        if ("replies" in v) {
+          const d = state.discussions.find((d) => d.id === v.id)!;
+          hits.push(`comments ${d.number} ${after}`);
+          return reply({
+            data: {
+              node: { comments: commented(d.comments, v, Number(v.first)) },
+            },
+          });
+        }
+        const c = state.discussions
+          .flatMap((d) => d.comments)
+          .find((c) => c.id === v.id)!;
+        hits.push(`replies ${c.databaseId} ${after}`);
+        return reply({
+          data: {
+            node: { replies: window(c.replies, Number(v.first), v.after) },
+          },
         });
       },
     });

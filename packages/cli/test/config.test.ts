@@ -21,17 +21,17 @@ const tests: Test[] = [
   { name: "no sources", toml: "", expect: { sources: {} } },
   {
     name: "a source lands in the shared index",
-    toml: `[sources.a]\nprovider = "github"\nrepo = "o/r"`,
+    toml: `[sources.a]\nprovider = "github-issues"\nrepo = "o/r"`,
     expect: {
-      sources: { a: { provider: "github", index: Config.index(dir) } },
+      sources: { a: { provider: "github-issues", index: Config.index(dir) } },
     },
   },
   {
     name: "a source can name its own index",
-    toml: `[sources.a]\nprovider = "github"\nrepo = "o/r"\nindex = "~/x.sqlite"`,
+    toml: `[sources.a]\nprovider = "github-issues"\nrepo = "o/r"\nindex = "~/x.sqlite"`,
     expect: {
       sources: {
-        a: { provider: "github", index: path.join(home, "x.sqlite") },
+        a: { provider: "github-issues", index: path.join(home, "x.sqlite") },
       },
     },
   },
@@ -42,17 +42,17 @@ const tests: Test[] = [
   },
   {
     name: "a key the provider rejects",
-    toml: `[sources.a]\nprovider = "github"\nrepo = "o/r"\nextra = 1`,
+    toml: `[sources.a]\nprovider = "github-issues"\nrepo = "o/r"\nextra = 1`,
     expect: { issues: ["sources.a"] },
   },
   {
     name: "a key the provider requires",
-    toml: `[sources.a]\nprovider = "github"`,
+    toml: `[sources.a]\nprovider = "github-issues"`,
     expect: { issues: ["sources.a.repo"] },
   },
   {
     name: "a bad source name",
-    toml: `[sources.A]\nprovider = "github"\nrepo = "o/r"`,
+    toml: `[sources.A]\nprovider = "github-issues"\nrepo = "o/r"`,
     expect: { issues: ["sources.A"] },
   },
 ];
@@ -89,7 +89,7 @@ type Interval = {
 };
 
 const source = (name: string, extra = "") =>
-  `[sources.${name}]\nprovider = "github"\nrepo = "o/r"\n${extra}`;
+  `[sources.${name}]\nprovider = "github-issues"\nrepo = "o/r"\n${extra}`;
 
 const intervals: Interval[] = [
   {

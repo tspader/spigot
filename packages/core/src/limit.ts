@@ -10,8 +10,12 @@ export namespace Limit {
   export const pace: Pace = { gap: 1000, keep: 0.2 };
 
   // A quota belongs to a host and a credential, whichever sources share them.
-  export const bucket = (url: string, secret?: string): string =>
-    secret === undefined ? new URL(url).host : `${new URL(url).host} ${secret}`;
+  // A host that keeps more than one quota for a credential names them apart.
+  export function bucket(url: string, secret?: string, name?: string): string {
+    const host = new URL(url).host;
+    const at = name === undefined ? host : `${host}/${name}`;
+    return secret === undefined ? at : `${at} ${secret}`;
+  }
 
   export const gates = (): Gates => new Map();
 

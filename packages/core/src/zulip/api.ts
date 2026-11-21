@@ -72,6 +72,7 @@ export namespace Api {
     );
     if (result.success) return result.data;
     throw new Fail.Error("bad-response", {
+      method: "GET",
       url,
       reason: z.prettifyError(result.error),
     });

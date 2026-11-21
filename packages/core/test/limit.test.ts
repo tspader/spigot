@@ -4,7 +4,13 @@ import { Testing } from "./testing";
 
 const { epoch, open } = Testing;
 
-type Bucket = { name: string; url: string; secret?: string; expect: string };
+type Bucket = {
+  name: string;
+  url: string;
+  secret?: string;
+  quota?: string;
+  expect: string;
+};
 
 const buckets: Bucket[] = [
   { name: "the host names an open bucket", url: "http://h/a?b", expect: "h" },
@@ -21,10 +27,23 @@ const buckets: Bucket[] = [
     secret: "S",
     expect: "h S",
   },
+  {
+    name: "a named quota gets its own bucket",
+    url: "http://h/a",
+    secret: "S",
+    quota: "q",
+    expect: "h/q S",
+  },
+  {
+    name: "a named quota without a secret",
+    url: "http://h/a",
+    quota: "q",
+    expect: "h/q",
+  },
 ];
 
 Testing.each("Limit.bucket", buckets, (it) => {
-  expect(Limit.bucket(it.url, it.secret)).toBe(it.expect);
+  expect(Limit.bucket(it.url, it.secret, it.quota)).toBe(it.expect);
 });
 
 type Gate = {

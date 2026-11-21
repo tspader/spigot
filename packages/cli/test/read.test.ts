@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, spyOn } from "bun:test";
 import fs from "fs";
 import path from "path";
 import { build, defaultTheme as t } from "@spader/zargs";
-import { Github } from "@spigot/core/github/github";
+import { Issue } from "@spigot/core/github/issue/issue";
 import { Provider } from "@spigot/core/provider";
 import { Store } from "@spigot/core/store";
 import { Testing as Core } from "@spigot/core/testing";
@@ -36,7 +36,7 @@ const source = (name: string, provider: Provider.Any, config: unknown) => ({
 const config: Config = {
   dir,
   sources: {
-    g: source("g", Github.provider(), { repo: "o/r" }),
+    g: source("g", Issue.provider(), { repo: "o/r" }),
     z: source("z", plain, {}),
     h: source("h", plain, {}),
   },

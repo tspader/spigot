@@ -1,11 +1,9 @@
 import { z } from "zod";
-import { Fail } from "../fail";
-import type { Http } from "../http";
-import type { Keep } from "../keep";
+import type { Http } from "../../http";
+import type { Keep } from "../../keep";
+import { Github } from "../github";
 
 export namespace Api {
-  export type At = { api: string; repo: string; token?: string };
-
   export const User = z.object({
     id: z.number().int(),
     login: z.string(),
@@ -42,13 +40,6 @@ export namespace Api {
     top: string | null;
   };
 
-  const headers = (at: At): Record<string, string> => ({
-    accept: "application/vnd.github+json",
-    "user-agent": "spigot",
-    "x-github-api-version": "2022-11-28",
-    ...(at.token === undefined ? {} : { authorization: `Bearer ${at.token}` }),
-  });
-
   type List<T> = {
     route: string;
     kind: string;
@@ -59,7 +50,7 @@ export namespace Api {
 
   const list =
     <T extends { updated_at: string }>(l: List<T>) =>
-    async (http: Http.Client, at: At, q: Query): Promise<Batch> => {
+    async (http: Http.Client, at: Github.At, q: Query): Promise<Batch> => {
       const params = new URLSearchParams({
         ...l.params,
         sort: "updated",
@@ -68,22 +59,19 @@ export namespace Api {
         page: String(q.page),
         ...(q.since === null ? {} : { since: q.since }),
       });
-      const url = `${at.api}/repos/${at.repo}${l.route}?${params}`;
-      const result = z
-        .array(l.row)
-        .safeParse(await http.json({ url, headers: headers(at) }));
-      if (!result.success)
-        throw new Fail.Error("bad-response", {
-          url,
-          reason: z.prettifyError(result.error),
-        });
+      const rows = await Github.get(
+        http,
+        at,
+        `${l.route}?${params}`,
+        z.array(l.row),
+      );
       return {
-        entries: result.data.map((body) => ({
+        entries: rows.map((body) => ({
           kind: l.kind,
           id: l.id(body),
           body,
         })),
-        top: result.data.reduce<string | null>(
+        top: rows.reduce<string | null>(
           (top, row) =>
             top === null || row.updated_at > top ? row.updated_at : top,
           null,

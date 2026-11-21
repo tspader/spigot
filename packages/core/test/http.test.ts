@@ -508,6 +508,7 @@ Testing.each("Http.json stopped", stops, async (it) => {
 type Shared = {
   name: string;
   auth: [string | null, string | null];
+  bucket?: [string | undefined, string | undefined];
   host?: boolean;
   apart?: boolean;
   pace: Partial<Limit.Pace>;
@@ -570,6 +571,30 @@ const shared: Shared[] = [
     expect: [0, 30_000],
   },
   {
+    name: "a named bucket is paced apart",
+    auth: ["A", "A"],
+    bucket: [undefined, "q"],
+    pace: gap,
+    replies: [ok],
+    expect: [0, 0],
+  },
+  {
+    name: "one named bucket paces both clients",
+    auth: ["A", "A"],
+    bucket: ["q", "q"],
+    pace: gap,
+    replies: [ok],
+    expect: [0, 1000],
+  },
+  {
+    name: "a quota hold does not cross named buckets",
+    auth: ["A", "A"],
+    bucket: [undefined, "q"],
+    pace: { keep: 0.2 },
+    replies: [{ json: 1, headers: left(2, 30) }],
+    expect: [0, 0],
+  },
+  {
     name: "a quota hold does not cross credentials",
     auth: ["A", "B"],
     pace: { keep: 0.2 },
@@ -600,8 +625,55 @@ Testing.each("Http.json shared gates", shared, async (it) => {
       await client.json({
         url: urls[n]!,
         headers: auth === null ? {} : { authorization: auth },
+        bucket: it.bucket?.[n],
       });
     }
   })().finally(fake.stop);
   expect(fake.times).toEqual(it.expect);
+});
+
+type Sent = {
+  name: string;
+  body?: string;
+  expect: { method: string; body: string };
+};
+
+const sents: Sent[] = [
+  { name: "no body is a GET", expect: { method: "GET", body: "" } },
+  {
+    name: "a body is POSTed",
+    body: '{"a":1}',
+    expect: { method: "POST", body: '{"a":1}' },
+  },
+];
+
+Testing.each("Http.json method", sents, async (it) => {
+  const got: { method: string; body: string }[] = [];
+  const server = Bun.serve({
+    port: 0,
+    async fetch(req) {
+      got.push({ method: req.method, body: await req.text() });
+      return Response.json(1);
+    },
+  });
+  await Testing.client()
+    .json({ url: server.url.origin, body: it.body })
+    .finally(() => server.stop(true));
+  expect(got).toEqual([it.expect]);
+});
+
+type Named = { name: string; body?: string; expect: string };
+
+const nameds: Named[] = [
+  { name: "a failed GET says GET", expect: "GET" },
+  { name: "a failed POST says POST", body: "{}", expect: "POST" },
+];
+
+Testing.each("Http.json failure", nameds, async (it) => {
+  const fake = serve([{ status: 404 }], Testing.clock());
+  const { error } = await Testing.outcome(
+    () => Testing.client().json({ url: fake.url, body: it.body }),
+    Fail.Error,
+  ).finally(fake.stop);
+  expect(error?.message).toBe(`${it.expect} ${fake.url} failed: status 404`);
 });

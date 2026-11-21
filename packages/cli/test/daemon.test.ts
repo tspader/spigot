@@ -3,7 +3,7 @@ import fs from "fs";
 import path from "path";
 import { build } from "@spader/zargs";
 import type { Clock } from "@spigot/core/clock";
-import { Github } from "@spigot/core/github/github";
+import { Issue } from "@spigot/core/github/issue/issue";
 import type { Run } from "@spigot/core/run";
 import type { Schedule } from "@spigot/core/schedule";
 import { Store } from "@spigot/core/store";
@@ -221,7 +221,7 @@ Testing.each("spigot-daemon", tests, async (it) => {
         name,
         {
           name,
-          provider: Github.provider(),
+          provider: Issue.provider(),
           config: {
             repo: "o/r",
             api: s.broken === undefined ? fake.url : broken.url.origin,
