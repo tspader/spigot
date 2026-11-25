@@ -557,4 +557,85 @@ export namespace Testing {
     });
     return { url: server.url.origin, hits, stop: () => server.stop(true) };
   }
+
+  // A topic is its record as the list gives it, holding its id at 1, and its
+  // messages oldest first, each holding its id at [0][0][1].
+  export type Groups = {
+    group: string;
+    topics: { record: unknown[]; messages: unknown[] }[];
+    refused?: boolean;
+  };
+
+  type Frame = [string, string, string | null, null, null, unknown, string];
+
+  // Like Groups, one endpoint answers every procedure, framed after its
+  // prefix, and pages by an offset token, leaving it off the last page.
+  // Hits read "topics <token>", "thread <id> <token>" and "refused".
+  export function groups(state: Groups): Fake {
+    const hits: string[] = [];
+    const page = <T>(rows: T[], count: number, token: string | null) => {
+      const from = token === null || token === "" ? 0 : Number(token);
+      const to = from + count;
+      return {
+        rows: rows.slice(from, to),
+        next: to < rows.length ? [String(to)] : [],
+      };
+    };
+    const server = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        const url = new URL(req.url);
+        if (url.pathname !== "/_/GroupsFrontendUi/data/batchexecute")
+          return new Response(null, { status: 404 });
+        const rpc = url.searchParams.get("rpcids")!;
+        const form = new URLSearchParams(await req.text());
+        const [[[name, raw]]] = JSON.parse(form.get("f.req")!) as [
+          [[string, string]],
+        ];
+        const q = JSON.parse(raw) as unknown[];
+        const frame = (payload: unknown, status: unknown = null): Frame => [
+          "wrb.fr",
+          name,
+          payload === null ? null : JSON.stringify(payload),
+          null,
+          null,
+          status,
+          "generic",
+        ];
+        const reply = (f: Frame) =>
+          new Response(`)]}'\n\n${JSON.stringify([f, ["di", 1]])}`, {
+            headers: { "content-type": "application/json; charset=utf-8" },
+          });
+        const token = (q[rpc === "Dq0xse" ? 2 : 3] as string | null) || "-";
+        if (
+          state.refused === true ||
+          q[0] !== `${state.group}@googlegroups.com`
+        ) {
+          hits.push("refused");
+          return reply(frame(null, [3]));
+        }
+        if (rpc === "Dq0xse") {
+          hits.push(`topics ${token}`);
+          const p = page(state.topics, q[1] as number, q[2] as string);
+          const rows = p.rows.map((t) => [
+            t.record,
+            [state.group, t.record[1], false, false, 0],
+          ]);
+          return reply(
+            frame([
+              [state.group],
+              state.topics.length,
+              rows.length === 0 ? null : rows,
+              ...p.next,
+            ]),
+          );
+        }
+        const topic = state.topics.find((t) => t.record[1] === q[1])!;
+        hits.push(`thread ${q[1]} ${token}`);
+        const p = page(topic.messages, q[2] as number, q[3] as string | null);
+        return reply(frame([[state.group], topic.record, p.rows, ...p.next]));
+      },
+    });
+    return { url: server.url.origin, hits, stop: () => server.stop(true) };
+  }
 }

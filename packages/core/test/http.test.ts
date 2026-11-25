@@ -174,6 +174,7 @@ type Json = {
   name: string;
   replies: Reply[];
   headers?: Record<string, string>;
+  prefix?: string;
   http?: Partial<Http.Options>;
   down?: boolean;
   expect: {
@@ -254,6 +255,18 @@ const jsons: Json[] = [
     expect: { error: "bad-response", hits: ["-"] },
   },
   {
+    name: "a prefix the request names is cut off before the json",
+    replies: [{ text: ")]}'\n\n[1]" }],
+    prefix: ")]}'",
+    expect: { value: [1], hits: ["-"] },
+  },
+  {
+    name: "a body missing the prefix the request names",
+    replies: [{ json: [1] }],
+    prefix: ")]}'",
+    expect: { error: "bad-response", hits: ["-"] },
+  },
+  {
     name: "a throttle is waited out for its retry-after",
     replies: [{ status: 429, headers: { "retry-after": "2" } }, ok],
     expect: { value: 1, hits: ["-", "-"], times: [0, 2000] },
@@ -310,7 +323,7 @@ Testing.each("Http.json", jsons, async (it) => {
     http: { ...Testing.http, ...it.http },
   }).json;
   const { value, error } = await Testing.outcome(
-    () => json({ url: fake.url, headers: it.headers }),
+    () => json({ url: fake.url, headers: it.headers, prefix: it.prefix }),
     Fail.Error,
   ).finally(fake.stop);
   expect(error?.kind).toBe(it.expect.error);

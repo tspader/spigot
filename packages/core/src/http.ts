@@ -17,11 +17,14 @@ export namespace Http {
 
   // A request with a body is a POST. A host that keeps more than one quota
   // for a credential names the one a request counts against as its bucket.
+  // A host that guards its json against being run as a script puts a prefix
+  // in front of it, which the request names to have it cut off.
   export type Request = {
     url: string;
     headers?: Record<string, string>;
     body?: string;
     bucket?: string;
+    prefix?: string;
   };
 
   export const method = (request: Request): string =>
@@ -63,15 +66,25 @@ export namespace Http {
     | { kind: "retry"; reason: string }
     | { kind: "wait"; ms: number };
 
-  const parse = (text: string): Got => {
+  const parse = (text: string, prefix = ""): Got => {
+    if (!text.startsWith(prefix))
+      return {
+        kind: "bad",
+        reason: `the body does not start with ${JSON.stringify(prefix)}`,
+      };
     try {
-      return { kind: "ok", value: JSON.parse(text) };
+      return { kind: "ok", value: JSON.parse(text.slice(prefix.length)) };
     } catch {
       return { kind: "bad", reason: "the body is not json" };
     }
   };
 
-  async function read(d: Deps, gate: Limit.Gate, res: Response): Promise<Got> {
+  async function read(
+    d: Deps,
+    gate: Limit.Gate,
+    res: Response,
+    prefix?: string,
+  ): Promise<Got> {
     const left = quota(res);
     if (left !== null) Limit.seen(gate, left);
     const ms = wait(res, d.clock.now());
@@ -79,7 +92,7 @@ export namespace Http {
     if (res.status >= 500)
       return { kind: "retry", reason: `status ${res.status}` };
     if (!res.ok) return { kind: "fatal", reason: `status ${res.status}` };
-    return parse(await res.text());
+    return parse(await res.text(), prefix);
   }
 
   const once = (d: Deps, gate: Limit.Gate, request: Request) =>
@@ -92,7 +105,7 @@ export namespace Http {
         AbortSignal.timeout(d.options.timeout),
       ]),
     })
-      .then((res) => read(d, gate, res))
+      .then((res) => read(d, gate, res, request.prefix))
       .catch((error: Error): Got => ({ kind: "retry", reason: error.message }));
 
   // Every wait ends early when the run is stopped.
