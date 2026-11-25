@@ -21,6 +21,7 @@
       "dependencies": {
         "@spader/zargs": "catalog:",
         "@spigot/core": "workspace:*",
+        "@spigot/providers": "workspace:*",
         "consola": "catalog:",
         "zod": "catalog:",
       },
@@ -33,6 +34,18 @@
       "name": "@spigot/core",
       "version": "0.0.1",
       "dependencies": {
+        "zod": "catalog:",
+      },
+      "devDependencies": {
+        "@types/bun": "catalog:",
+        "typescript": "catalog:",
+      },
+    },
+    "packages/providers": {
+      "name": "@spigot/providers",
+      "version": "0.0.1",
+      "dependencies": {
+        "@spigot/core": "workspace:*",
         "zod": "catalog:",
       },
       "devDependencies": {
@@ -56,6 +69,8 @@
     "@spigot/cli": ["@spigot/cli@workspace:packages/cli"],
 
     "@spigot/core": ["@spigot/core@workspace:packages/core"],
+
+    "@spigot/providers": ["@spigot/providers@workspace:packages/providers"],
 
     "@tsconfig/bun": ["@tsconfig/bun@1.0.10", "", {}, "sha512-5AV5YknQjNyoYzZ/8NG0dawqew/wH+x7ANiCfCIn29qo0cdbd1EryvFD1k5NSZWLBMOI/fGqMIaxi58GPIP9Cg=="],
 

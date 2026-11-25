@@ -1,4 +1,5 @@
 import { expect } from "bun:test";
+import { z } from "zod";
 import type { Clock } from "../src/clock";
 import { Fail } from "../src/fail";
 import { Http } from "../src/http";
@@ -689,4 +690,60 @@ Testing.each("Http.json failure", nameds, async (it) => {
     Fail.Error,
   ).finally(fake.stop);
   expect(error?.message).toBe(`${it.expect} ${fake.url} failed: status 404`);
+});
+
+type Shape = {
+  name: string;
+  answer: unknown;
+  body?: string;
+  expect: { value?: { a: number }; reason?: string };
+};
+
+const Thing = z.object({ a: z.number() });
+
+const shapes: Shape[] = [
+  {
+    name: "an answer in the shape asked for comes back as it",
+    answer: { a: 1, b: 2 },
+    expect: { value: { a: 1 } },
+  },
+  {
+    name: "an answer in another shape is the request's bad response",
+    answer: { a: "1" },
+    expect: {
+      reason:
+        "GET U returned something unexpected: ✖ Invalid input: expected number, received string\n  → at a",
+    },
+  },
+  {
+    name: "a POST's bad response says POST",
+    answer: null,
+    body: "{}",
+    expect: {
+      reason:
+        "POST U returned something unexpected: ✖ Invalid input: expected object, received null",
+    },
+  },
+];
+
+// Read asks the host and shaped checks what is in hand; both fail alike.
+Testing.each("Http.read", shapes, async (it) => {
+  const server = Bun.serve({ port: 0, fetch: () => Response.json(it.answer) });
+  const request = { url: server.url.origin, body: it.body };
+  const said = (error?: Fail.Error) => error?.message.replace(request.url, "U");
+  const read = await Testing.outcome(
+    () => Testing.client().read(request, Thing),
+    Fail.Error,
+  ).finally(() => server.stop(true));
+  const shaped = await Testing.outcome(
+    () => Http.shaped(Thing, it.answer, request),
+    Fail.Error,
+  );
+  for (const got of [read, shaped]) {
+    expect(got.error?.kind).toBe(
+      it.expect.reason === undefined ? undefined : "bad-response",
+    );
+    expect(said(got.error)).toBe(it.expect.reason);
+    expect(got.value).toEqual(it.expect.value);
+  }
 });

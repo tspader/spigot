@@ -1,4 +1,5 @@
 import { expect } from "bun:test";
+import { z } from "zod";
 import { Keep } from "../src/keep";
 import { Provider } from "../src/provider";
 import type { Store } from "../src/store";
@@ -194,5 +195,147 @@ Testing.each("Keep", tests, (it) => {
   for (const [op, entries, reasons] of it.steps)
     Keep[op](db, entries, reasons ?? []);
   expect([...Keep.pages(db, it.size ?? 10)]).toEqual(it.expect.pages);
+  expect(Keep.bad(db)).toEqual(it.expect.bad ?? []);
+});
+
+const N = z.object({ n: z.number() });
+
+// A reads as a thread, B is left out, and nothing reads a C.
+const readers: Record<string, Keep.Reader> = {
+  A: Keep.reader(N, (v) => ({ threads: [Testing.thread({ id: v.n })] })),
+  B: Keep.reader(N, () => null),
+};
+
+const a = (n: number) => entry("A", n, { n });
+
+const ids = (batch: Store.Batch) => (batch.threads ?? []).map((t) => t.id);
+
+type Saved = {
+  name: string;
+  held?: [Keep.Entry[], Keep.Bad[]?];
+  entries: Keep.Entry[];
+  also?: "moves" | "throws";
+  expect: {
+    emitted: Store.Id[][];
+    pages: Keep.Entry[][];
+    bad?: Keep.Bad[];
+    moved?: boolean;
+    error?: boolean;
+  };
+};
+
+const unread = [
+  bad("A", 2, "✖ Invalid input: expected number, received string\n  → at n"),
+  bad("C", 1, "unknown kind"),
+];
+
+const saves: Saved[] = [
+  {
+    name: "what reads is emitted and kept, and what does not is kept with its reason",
+    entries: [
+      a(1),
+      entry("A", 2, { n: "x" }),
+      entry("B", 1, { n: 1 }),
+      entry("C", 1),
+    ],
+    expect: {
+      emitted: [[1]],
+      pages: [[a(1), entry("A", 2, { n: "x" }), entry("C", 1)]],
+      bad: unread,
+    },
+  },
+  {
+    name: "a payload kept before is replaced, and its reason with it",
+    held: [[entry("A", 1, { n: "x" })], [bad("A", 1)]],
+    entries: [a(1)],
+    expect: { emitted: [[1]], pages: [[a(1)]] },
+  },
+  {
+    name: "what else there is to do is done with the keeping",
+    entries: [a(1)],
+    also: "moves",
+    expect: { emitted: [[1]], pages: [[a(1)]], moved: true },
+  },
+  {
+    name: "if that fails nothing is kept, though the emit stands",
+    entries: [a(1)],
+    also: "throws",
+    expect: { emitted: [[1]], pages: [], error: true },
+  },
+];
+
+class Halt extends Error {}
+
+Testing.each("Keep.save", saves, async (it) => {
+  const db = Provider.open(":memory:");
+  if (it.held !== undefined) Keep.put(db, it.held[0], it.held[1] ?? []);
+  const emitted: Store.Id[][] = [];
+  const state = { moved: false };
+  const also = {
+    moves: () => {
+      state.moved = true;
+    },
+    throws: () => {
+      throw new Halt();
+    },
+  };
+  const { error } = await Testing.outcome(
+    () =>
+      Keep.save(
+        { db, emit: (batch) => emitted.push(ids(batch)) },
+        readers,
+        it.entries,
+        it.also === undefined ? undefined : also[it.also],
+      ),
+    Halt,
+  );
+  expect(error !== undefined).toBe(it.expect.error ?? false);
+  expect(emitted).toEqual(it.expect.emitted);
+  expect([...Keep.pages(db, 10)]).toEqual(it.expect.pages);
+  expect(Keep.bad(db)).toEqual(it.expect.bad ?? []);
+  expect(state.moved).toBe(it.expect.moved ?? false);
+});
+
+type Replayed = {
+  name: string;
+  held: [Keep.Entry[], Keep.Bad[]?];
+  size: number;
+  expect: { emitted: Store.Id[][]; bad?: Keep.Bad[] };
+};
+
+const replays: Replayed[] = [
+  {
+    name: "nothing kept emits nothing",
+    held: [[]],
+    size: 2,
+    expect: { emitted: [] },
+  },
+  {
+    name: "everything kept is emitted again, a page at a time",
+    held: [[a(1), a(2), a(3)]],
+    size: 2,
+    expect: { emitted: [[1, 2], [3]] },
+  },
+  {
+    name: "reasons are brought up to how each payload reads now",
+    held: [
+      [a(1), entry("A", 2, { n: "x" }), entry("C", 1)],
+      [bad("A", 1, "stale")],
+    ],
+    size: 10,
+    expect: { emitted: [[1]], bad: unread },
+  },
+];
+
+Testing.each("Keep.replay", replays, (it) => {
+  const db = Provider.open(":memory:");
+  Keep.put(db, it.held[0], it.held[1] ?? []);
+  const emitted: Store.Id[][] = [];
+  Keep.replay(
+    { db, emit: (batch) => emitted.push(ids(batch)) },
+    readers,
+    it.size,
+  );
+  expect(emitted).toEqual(it.expect.emitted);
   expect(Keep.bad(db)).toEqual(it.expect.bad ?? []);
 });

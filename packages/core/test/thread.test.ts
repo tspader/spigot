@@ -15,6 +15,13 @@ const reply = (
 
 const chat = "304/B C";
 
+const said = (
+  id: Store.Id,
+  parent: Store.Id,
+  time: number,
+  extra: Partial<Store.Message> = {},
+) => message({ id, thread: 70, parent, text: "C", time, ...extra });
+
 const rows: Partial<Store.Rows> = {
   containers: [{ id: 1, name: "S" }],
   authors: [{ id: 1, name: "N", bot: 0 }],
@@ -23,6 +30,8 @@ const rows: Partial<Store.Rows> = {
     thread({ id: chat, container: 1, title: "Z" }),
     thread({ id: 50 }),
     thread({ id: 60 }),
+    thread({ id: 70, title: "F" }),
+    thread({ id: 80, author: 1, title: "T", text: "R", link: "L" }),
   ],
   messages: [
     reply(2, null, 20),
@@ -44,6 +53,25 @@ const rows: Partial<Store.Rows> = {
     message({ id: "b", thread: 50, time: 2 }),
     message({ id: "a", thread: 50, time: 1 }),
     message({ id: "c", thread: 50, time: 3 }),
+    said(71, 70, 10),
+    said(72, 70, 20),
+    said(73, 70, 30),
+    said(74, 70, 5),
+    said(75, 72, 40),
+    said(76, 75, 50),
+    said(77, 73, 60, { author: 1 }),
+    said(78, 77, 70),
+    said(79, 71, 80),
+  ],
+  facts: [
+    { thread: 70, score: 12 },
+    { thread: 80, deleted: 1 },
+    { message: 71, rank: 2 },
+    { message: 72, rank: 0 },
+    { message: 73, rank: 1 },
+    { message: 75, hidden: 1 },
+    { message: 77, deleted: 1 },
+    { message: 79, deleted: 1 },
   ],
 };
 
@@ -67,7 +95,9 @@ type Test = {
     thread?: Store.Id | null;
     focus?: Store.Id | null;
     flat?: boolean;
+    hidden?: number;
     first?: Thread.Post;
+    post?: Partial<Thread.Post>;
     error?: Fail.Kind;
   };
 };
@@ -108,7 +138,17 @@ const tests: Test[] = [
   {
     name: "a post names its author",
     at: { thread: 1 },
-    expect: { first: { id: 3, parent: null, by: "N", text: "C", time: 10 } },
+    expect: {
+      first: {
+        id: 3,
+        parent: null,
+        by: "N",
+        text: "C",
+        time: 10,
+        hidden: 0,
+        deleted: 0,
+      },
+    },
   },
   {
     name: "a reply to a message that is not held hangs at the top",
@@ -281,6 +321,83 @@ const tests: Test[] = [
     expect: { head: { title: "O" }, rows: [[100, 1, 0]] },
   },
   {
+    name: "replies run in their source's order, then the rest by time",
+    at: { thread: 70 },
+    options: { depth: 1 },
+    expect: {
+      rows: [
+        [72, 1, 0],
+        [73, 1, 2],
+        [71, 1, 0],
+        [74, 1, 0],
+      ],
+      head: { id: 70, score: 12, hidden: 0, deleted: 0 },
+    },
+  },
+  {
+    name: "a hidden reply goes with what is under it, and is counted",
+    at: { thread: 70 },
+    expect: {
+      rows: [
+        [72, 1, 0],
+        [73, 1, 0],
+        [77, 2, 0],
+        [78, 3, 0],
+        [71, 1, 0],
+        [74, 1, 0],
+      ],
+      total: 6,
+      replies: 6,
+      hidden: 2,
+    },
+  },
+  {
+    name: "hidden replies are shown on request",
+    at: { thread: 70 },
+    options: { hidden: true },
+    expect: {
+      rows: [
+        [72, 1, 0],
+        [75, 2, 0],
+        [76, 3, 0],
+        [73, 1, 0],
+        [77, 2, 0],
+        [78, 3, 0],
+        [71, 1, 0],
+        [74, 1, 0],
+      ],
+      hidden: 0,
+    },
+  },
+  {
+    name: "a deleted reply holds up its replies but says nothing",
+    at: { thread: 70 },
+    options: { after: 73, limit: 1 },
+    expect: {
+      rows: [[77, 2, 0]],
+      post: { id: 77, by: null, text: null, deleted: 1 },
+    },
+  },
+  {
+    name: "a cursor on a hidden reply is not in the thread",
+    at: { thread: 70 },
+    options: { after: 75 },
+    expect: { error: "not-in-thread" },
+  },
+  {
+    name: "a hidden message asked for is shown, with its replies",
+    at: { message: 75 },
+    expect: { focus: 75, path: [72], rows: [[76, 1, 0]], hidden: 0 },
+  },
+  {
+    name: "a deleted thread says nothing of itself",
+    at: { thread: 80 },
+    expect: {
+      head: { id: 80, by: null, title: null, text: null, link: null },
+      rows: [],
+    },
+  },
+  {
     name: "a string id is not the number it spells",
     at: { thread: "1" },
     expect: { error: "not-found" },
@@ -329,5 +446,7 @@ Testing.each("Thread.window", tests, async (it) => {
   if (e.thread !== undefined) expect(value.thread).toBe(e.thread);
   if (e.focus !== undefined) expect(value.focus?.id ?? null).toBe(e.focus);
   if (e.flat !== undefined) expect(value.flat).toBe(e.flat);
+  if (e.hidden !== undefined) expect(value.hidden).toBe(e.hidden);
   if (e.first !== undefined) expect(value.rows[0]?.post).toEqual(e.first);
+  if (e.post !== undefined) expect(value.rows[0]?.post).toMatchObject(e.post);
 });

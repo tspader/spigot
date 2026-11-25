@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@spigot/core": "workspace:*",
+    "@spigot/providers": "workspace:*",
     "@spader/zargs": "catalog:",
     "consola": "catalog:",
     "zod": "catalog:"

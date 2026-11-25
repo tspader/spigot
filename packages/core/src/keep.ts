@@ -102,7 +102,13 @@ create index if not exists kept_bad on kept(kind, id) where error is not null;
     entries: Entry[],
   ): Read {
     const out: Read = {
-      batch: { containers: [], authors: [], threads: [], messages: [] },
+      batch: {
+        containers: [],
+        authors: [],
+        threads: [],
+        messages: [],
+        facts: [],
+      },
       keep: [],
       bad: [],
     };
@@ -117,9 +123,41 @@ create index if not exists kept_bad on kept(kind, id) where error is not null;
         out.batch.authors.push(...(got.authors ?? []));
         out.batch.threads.push(...(got.threads ?? []));
         out.batch.messages.push(...(got.messages ?? []));
+        out.batch.facts.push(...(got.facts ?? []));
       }
     }
     return out;
+  }
+
+  type Readers = Record<string, Reader>;
+
+  // The part of a provider's ctx that keeping needs.
+  type Ctx = { db: Database; emit: (batch: Store.Batch) => void };
+
+  // Emits what the entries read as, then keeps them. `also` runs in the
+  // same transaction, which is where a provider moves its cursor.
+  export function save(
+    ctx: Ctx,
+    readers: Readers,
+    entries: Entry[],
+    also: () => void = () => {},
+  ): void {
+    const got = read(readers, entries);
+    ctx.emit(got.batch);
+    ctx.db.transaction(() => {
+      put(ctx.db, got.keep, got.bad);
+      also();
+    })();
+  }
+
+  // Emits everything kept once more, as it reads now, and notes what no
+  // longer reads.
+  export function replay(ctx: Ctx, readers: Readers, size: number): void {
+    for (const entries of pages(ctx.db, size)) {
+      const got = read(readers, entries);
+      ctx.emit(got.batch);
+      mark(ctx.db, entries, got.bad);
+    }
   }
 
   export const bad = (db: Database): Bad[] =>

@@ -10,6 +10,9 @@ export namespace Thread {
     title: string | null;
     text: string | null;
     link: string | null;
+    score: number | null;
+    hidden: number;
+    deleted: number;
   };
 
   export type Post = {
@@ -18,13 +21,11 @@ export namespace Thread {
     by: string | null;
     time: number | null;
     text: string | null;
+    hidden: number;
+    deleted: number;
   };
 
-  export type Node<P extends Post = Post> = {
-    post: P;
-    children: Node<P>[];
-    size: number;
-  };
+  export type Node = { post: Post; children: Node[]; size: number };
 
   export type At = { thread: Store.Id } | { message: Store.Id };
 
@@ -39,50 +40,68 @@ export namespace Thread {
     flat: boolean;
   };
 
-  export type Options = { limit: number; depth: number; after?: Store.Id };
+  // Hidden shows the replies their source hides.
+  export type Options = {
+    limit: number;
+    depth: number;
+    after?: Store.Id;
+    hidden: boolean;
+  };
 
-  export const defaults: Options = { limit: 50, depth: 3 };
+  export const defaults: Options = { limit: 50, depth: 3, hidden: false };
 
-  export type Row<P extends Post = Post> = {
-    post: P;
+  export type Row = {
+    post: Post;
     depth: number;
     replies: number;
     folded: number;
   };
 
-  export type Page<P extends Post = Post> = {
-    replies: number;
-    rows: Row<P>[];
-    offset: number;
-    total: number;
-    next: Store.Id | null;
-  };
-
-  export type Window = Page & {
+  // Hidden counts the replies left out because their source hides them.
+  export type Window = {
     thread: Store.Id | null;
     head: Head | null;
     path: Post[];
     focus: Post | null;
+    replies: number;
+    rows: Row[];
+    offset: number;
+    total: number;
+    next: Store.Id | null;
+    hidden: number;
     flat: boolean;
   };
 
-  export type Line = Post & { thread: Store.Id | null };
+  type Line = Post & { thread: Store.Id | null; rank: number | null };
 
   type Key = { source: number; id: Store.Id };
 
-  const post = `select m.id, m.thread, m.parent, a.name as by, m.time, m.text
-    from messages m left join authors a on a.source = m.source and a.id = m.author`;
+  const said = `m.id, m.thread, m.parent, a.name as by, m.time, m.text,
+    coalesce(f.hidden, 0) as hidden, coalesce(f.deleted, 0) as deleted, f.rank as rank`;
 
-  const lead = (at: Store.Scope, id: Store.Id) =>
-    at.db
+  const post = `select ${said}
+    from messages m
+    left join messages_facts f on f.key = m.key
+    left join authors a on a.source = m.source and a.id = m.author`;
+
+  // The index keeps what a row said before its source deleted it; none of
+  // that is shown.
+  const lead = (at: Store.Scope, id: Store.Id): Head | null => {
+    const head = at.db
       .query<Head, Key>(
-        `select t.id, c.name as container, a.name as by, t.time, t.title, t.text, t.link
+        `select t.id, c.name as container, a.name as by, t.time, t.title, t.text, t.link,
+           f.score as score, coalesce(f.hidden, 0) as hidden, coalesce(f.deleted, 0) as deleted
          from threads t
+         left join threads_facts f on f.key = t.key
          left join containers c on c.source = t.source and c.id = t.container
          left join authors a on a.source = t.source and a.id = t.author
          where t.source = $source and t.id = $id`,
       )
       .get({ source: at.source, id });
+    return head === null || head.deleted === 0
+      ? head
+      : { ...head, by: null, title: null, text: null, link: null };
+  };
 
   const one = (at: Store.Scope, id: Store.Id) =>
     at.db
@@ -109,8 +128,9 @@ export namespace Thread {
              union select m.parent from up cross join messages m on m.source = $source and m.id = up.id
            ),
            kin(id) as (select id from down union select id from up)
-         select m.id, m.thread, m.parent, a.name as by, m.time, m.text
+         select ${said}
          from kin cross join messages m on m.source = $source and m.id = kin.id
+         left join messages_facts f on f.key = m.key
          left join authors a on a.source = m.source and a.id = m.author`,
       )
       .all({ source: at.source, id });
@@ -133,10 +153,18 @@ export namespace Thread {
               ? -1
               : 1;
 
-  export const compare = (a: Post, b: Post) =>
+  const compare = (a: Post, b: Post) =>
     order(a.time, b.time) || order(a.id, b.id);
 
-  const strip = ({ thread: _, ...post }: Line): Post => post;
+  // The replies to a parent run in the order their source gives them; one it
+  // gave no place follows those, by time.
+  const place = (a: Line, b: Line) =>
+    (a.rank === null ? 1 : 0) - (b.rank === null ? 1 : 0) ||
+    (a.rank ?? 0) - (b.rank ?? 0) ||
+    compare(a, b);
+
+  const strip = ({ thread: _, rank: __, ...post }: Line): Post =>
+    post.deleted === 0 ? post : { ...post, by: null, text: null };
 
   const leaf = (line: Line): Node => ({
     post: strip(line),
@@ -144,24 +172,20 @@ export namespace Thread {
     size: 0,
   });
 
-  export function grow<L extends Line, P extends Post>(
-    lines: L[],
-    post: (line: L) => P,
-    sort: (parent: L) => (a: L, b: L) => number,
-  ): (line: L) => Node<P> {
+  function grow(lines: Line[]): (line: Line) => Node {
     const kids = Map.groupBy(
       lines.filter((line) => line.parent !== null),
       (line) => line.parent!,
     );
     const seen = new Set<Store.Id>();
-    const node = (line: L): Node<P> => {
+    const node = (line: Line): Node => {
       seen.add(line.id);
       const children = (kids.get(line.id) ?? [])
         .filter((kid) => !seen.has(kid.id))
-        .toSorted(sort(line))
+        .toSorted(place)
         .map(node);
       return {
-        post: post(line),
+        post: strip(line),
         children,
         size: children.reduce((n, child) => n + 1 + child.size, 0),
       };
@@ -169,16 +193,15 @@ export namespace Thread {
     return node;
   }
 
-  export function lineage<L extends Line, P extends Post>(
-    lines: Map<Store.Id, L>,
-    line: L,
-    post: (line: L) => P,
-    seen: Set<Store.Id> = new Set([line.id]),
-  ): P[] {
+  function lineage(
+    lines: Map<Store.Id, Line>,
+    line: Line,
+    seen: Set<Store.Id>,
+  ): Post[] {
     const parent = line.parent === null ? undefined : lines.get(line.parent);
     if (parent === undefined || seen.has(parent.id)) return [];
     seen.add(parent.id);
-    return [...lineage(lines, parent, post, seen), post(parent)];
+    return [...lineage(lines, parent, seen), strip(parent)];
   }
 
   const first = (lines: Line[]): number | null =>
@@ -203,7 +226,7 @@ export namespace Thread {
       id,
     });
     const held = new Set(lines.map((line) => line.id));
-    const node = grow(lines, strip, () => compare);
+    const node = grow(lines);
     return {
       thread: id,
       head: dated(head, lines),
@@ -211,7 +234,7 @@ export namespace Thread {
       focus: null,
       replies: lines
         .filter((line) => line.parent === null || !held.has(line.parent))
-        .toSorted(compare)
+        .toSorted(place)
         .map(node),
       flat: flat(lines),
     };
@@ -231,12 +254,12 @@ export namespace Thread {
       path: lineage(
         new Map(lines.map((line) => [line.id, line])),
         focus,
-        strip,
+        new Set([id]),
       ),
       focus: strip(focus),
       replies: chat
         ? sorted.slice(here + 1).map(leaf)
-        : grow(lines, strip, () => compare)(focus).children,
+        : grow(lines)(focus).children,
       flat: chat,
     };
   }
@@ -244,11 +267,25 @@ export namespace Thread {
   export const load = (at: Store.Scope, to: At): Tree =>
     "thread" in to ? whole(at, to.thread) : around(at, to.message);
 
-  function flatten<P extends Post>(
-    nodes: Node<P>[],
-    depth: number,
-    max: number,
-  ): Row<P>[] {
+  // A hidden reply goes with everything under it; a deleted one stays only
+  // to hold up the replies still shown.
+  function prune(node: Node, o: Options, left: { n: number }): Node | null {
+    if (node.post.hidden === 1 && !o.hidden) {
+      left.n += 1 + node.size;
+      return null;
+    }
+    const children = node.children.flatMap(
+      (child) => prune(child, o, left) ?? [],
+    );
+    if (node.post.deleted === 1 && children.length === 0) return null;
+    return {
+      post: node.post,
+      children,
+      size: children.reduce((n, child) => n + 1 + child.size, 0),
+    };
+  }
+
+  function flatten(nodes: Node[], depth: number, max: number): Row[] {
     return nodes.flatMap((node) => {
       const folded = max > 0 && depth >= max ? node.size : 0;
       const row = { post: node.post, depth, replies: node.size, folded };
@@ -258,8 +295,10 @@ export namespace Thread {
     });
   }
 
-  export function page<P extends Post>(nodes: Node<P>[], o: Options): Page<P> {
-    const stream = flatten(nodes, 1, o.depth);
+  export function window(tree: Tree, o: Options): Window {
+    const left = { n: 0 };
+    const kept = tree.replies.flatMap((node) => prune(node, o, left) ?? []);
+    const stream = flatten(kept, 1, o.depth);
     const at =
       o.after === undefined
         ? -1
@@ -270,20 +309,17 @@ export namespace Thread {
     const offset = at + 1;
     const rows = stream.slice(offset, offset + o.limit);
     return {
-      replies: nodes.reduce((n, node) => n + 1 + node.size, 0),
+      thread: tree.thread,
+      head: tree.head,
+      path: tree.path,
+      focus: tree.focus,
+      replies: kept.reduce((n, node) => n + 1 + node.size, 0),
       rows,
       offset,
       total: stream.length,
       next: offset + rows.length < stream.length ? rows.at(-1)!.post.id : null,
+      hidden: left.n,
+      flat: tree.flat,
     };
   }
-
-  export const window = (tree: Tree, o: Options): Window => ({
-    thread: tree.thread,
-    head: tree.head,
-    path: tree.path,
-    focus: tree.focus,
-    ...page(tree.replies, o),
-    flat: tree.flat,
-  });
 }

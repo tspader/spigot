@@ -12,6 +12,9 @@ export namespace Search {
     time: number | null;
     title: string | null;
     link: string | null;
+    score: number | null;
+    hidden: number;
+    deleted: number;
     replies: number;
     snippet: Snippet.Line | null;
   };
@@ -20,6 +23,8 @@ export namespace Search {
     id: Store.Id;
     by: string | null;
     time: number | null;
+    hidden: number;
+    deleted: number;
     replies: number;
     snippet: Snippet.Line;
   };
@@ -36,15 +41,23 @@ export namespace Search {
 
   export type Messages = { groups: Group[]; total: number; threads: number };
 
+  // Since is the first moment wanted and until the first one not, so two
+  // spans that meet at a date share nothing. Hidden lets in what a source
+  // hides or has deleted.
   export type Filter = {
     query: string;
     limit: number;
     since?: number;
+    until?: number;
     bots: boolean;
+    hidden: boolean;
     sources?: string[];
   };
 
-  export type ThreadOptions = Filter & { sort: "top" | "rank" | "new" };
+  export type ThreadOptions = Filter & {
+    sort: "top" | "rank" | "new";
+    min?: number;
+  };
 
   export type In = { source: string; thread: Store.Id };
 
@@ -89,7 +102,7 @@ export namespace Search {
     }
   }
 
-  export function check(db: Database, table: string, match: string): void {
+  function check(db: Database, table: string, match: string): void {
     const reason = fault(() =>
       db
         .query(`select rowid from ${table} where ${table} match ? limit 1`)
@@ -112,6 +125,8 @@ export namespace Search {
   const size = (at: string) =>
     `(select count(*) from messages m where m.source = ${at}.source and m.thread = ${at}.id)`;
 
+  // The replies held to a message. Where its source has said how many it
+  // counts, that stands instead and nothing is counted.
   const replies = (at: string) =>
     `(select count(*) from messages r where r.source = ${at}.source and r.parent = ${at}.id)`;
 
@@ -129,41 +144,75 @@ export namespace Search {
     match: string;
     sources: string | null;
     since: number | null;
-    bots: boolean;
+    until: number | null;
+    hidden: boolean;
     limit: number;
   };
 
+  // Bots are few and most sources have none, so a search asks who wrote each
+  // match only where its sources have any to leave out.
+  function human(db: Database, o: Filter, sources: string | null, at: string) {
+    if (o.bots) return "";
+    const any = db
+      .query<{ any: number }, { sources: string | null }>(
+        `select exists (
+           select 1 from authors where bot = 1
+             and ($sources is null or source in (select value from json_each($sources)))
+         ) as any`,
+      )
+      .get({ sources });
+    return any?.any === 1
+      ? `and not exists (select 1 from authors a
+           where a.source = ${at}.source and a.id = ${at}.author and a.bot = 1)`
+      : "";
+  }
+
+  // What a source says of a row, where it has said anything.
+  const facts = (at: string) =>
+    `coalesce(${at}.hidden, 0) as hidden, coalesce(${at}.deleted, 0) as deleted`;
+
+  const shown = (at: string) =>
+    `($hidden or (coalesce(${at}.hidden, 0) = 0 and coalesce(${at}.deleted, 0) = 0))`;
+
   const sorts = {
-    top: "replies desc, time desc, key desc",
+    top: "top desc, time desc, key desc",
     rank: "rank, time desc, key desc",
     new: "time desc, key desc",
   };
 
-  // Counting messages for every match is only worth it when the order needs it.
+  // The top threads are the ones their source scores highest, or where it
+  // keeps no score, the ones with the most messages. Counting those for every
+  // match, like asking the index how well each one matches, is only worth it
+  // when the order needs it.
   export function threads(db: Database, o: ThreadOptions): Threads {
     const match = query(o.query);
     check(db, "threads_fts", match);
     const top = o.sort === "top";
     const order = sorts[o.sort];
+    const sources = only(db, o.sources);
     const rows = db
-      .query<Row, Params>(
+      .query<Row, Params & { min: number | null }>(
         `with hits as (
            select t.key, t.source, t.id, t.container, t.author, t.title, t.link, ${start("t")} as time,
-             threads_fts.rank as rank
+             f.score as score, ${facts("f")},
+             ${o.sort === "rank" ? "threads_fts.rank" : "0"} as rank
            from threads_fts join threads t on t.key = threads_fts.rowid
-           left join authors a on a.source = t.source and a.id = t.author
+           left join threads_facts f on f.key = t.key
            where threads_fts match $match
              and ($sources is null or t.source in (select value from json_each($sources)))
-             and ($bots or coalesce(a.bot, 0) = 0)
+             ${human(db, o, sources, "t")}
+             and ${shown("f")}
+             and ($min is null or coalesce(f.score, 0) >= $min)
          ),
          kept as (
-           select *, ${top ? size("hits") : "0"} as replies, count(*) over () as total
-           from hits where $since is null or time >= $since
+           select *, ${top ? `coalesce(score, ${size("hits")})` : "0"} as top, count(*) over () as total
+           from hits
+           where ($since is null or time >= $since) and ($until is null or time < $until)
            order by ${order}
            limit $limit
          )
          select k.key, k.source, k.id, c.name as container, a.name as by, k.time, k.title, k.link,
-           ${top ? "k.replies" : size("k")} as replies, k.total
+           k.score, k.hidden, k.deleted, ${size("k")} as replies, k.total
          from kept k
          left join containers c on c.source = k.source and c.id = k.container
          left join authors a on a.source = k.source and a.id = k.author
@@ -171,9 +220,11 @@ export namespace Search {
       )
       .all({
         match,
-        sources: only(db, o.sources),
+        sources,
         since: o.since ?? null,
-        bots: o.bots,
+        until: o.until ?? null,
+        hidden: o.hidden,
+        min: o.min ?? null,
         limit: o.limit,
       });
     const text = db.query<
@@ -201,6 +252,8 @@ export namespace Search {
     thread: Store.Id | null;
     by: string | null;
     time: number | null;
+    hidden: number;
+    deleted: number;
     replies: number;
     found: number;
     total: number;
@@ -217,7 +270,7 @@ export namespace Search {
   // filter it: probing the index by rowid instead would make bm25 reread the
   // term's whole doclist for every message. The + keeps the planner from
   // turning the filter into those probes.
-  export const within = `and +messages_fts.rowid in
+  const within = `and +messages_fts.rowid in
     (select key from messages where source = $source and thread = $thread)`;
 
   function held(db: Database, source: number, thread: Store.Id): boolean {
@@ -238,8 +291,10 @@ export namespace Search {
       Omit<Head, "source" | "snippet">,
       { source: number; thread: Store.Id }
     >(
-      `select t.id, c.name as container, a.name as by, ${start("t")} as time, t.title, t.link, ${size("t")} as replies
+      `select t.id, c.name as container, a.name as by, ${start("t")} as time, t.title, t.link,
+         f.score as score, ${facts("f")}, ${size("t")} as replies
        from threads t
+       left join threads_facts f on f.key = t.key
        left join containers c on c.source = t.source and c.id = t.container
        left join authors a on a.source = t.source and a.id = t.author
        where t.source = $source and t.id = $thread`,
@@ -266,20 +321,25 @@ export namespace Search {
     );
     const top = o.sort === "top";
     const order = orders[o.sort];
+    const sources = only(db, o.sources);
+    const writers = scope === null ? sources : JSON.stringify([scope.source]);
     const rows = db
       .query<
         Match,
         Params & { source: number | null; thread: Store.Id | null; per: number }
       >(
         `with hits as (
-           select m.key, m.source, m.id, m.thread, m.author, m.time, messages_fts.rank as rank,
-             ${top ? replies("m") : "0"} as replies
+           select m.key, m.source, m.id, m.thread, m.author, m.time, ${facts("f")},
+             ${o.sort === "new" ? "0" : "messages_fts.rank"} as rank,
+             f.replies as said, ${top ? `coalesce(f.replies, ${replies("m")})` : "0"} as replies
            from messages_fts join messages m on m.key = messages_fts.rowid
-           left join authors a on a.source = m.source and a.id = m.author
+           left join messages_facts f on f.key = m.key
            where messages_fts match $match ${scope === null ? "" : within}
              and ($sources is null or m.source in (select value from json_each($sources)))
              and ($since is null or m.time >= $since)
-             and ($bots or coalesce(a.bot, 0) = 0)
+             and ($until is null or m.time < $until)
+             ${human(db, o, writers, "m")}
+             and ${shown("f")}
          ),
          ranked as (
            select *, row_number() over (partition by source, thread order by ${order}) as nth,
@@ -293,19 +353,20 @@ export namespace Search {
          kept as (
            select * from counted where nth <= $per order by ${order} limit $limit
          )
-         select k.key, k.source, k.id, k.thread, a.name as by, k.time,
-           ${top ? "k.replies" : replies("k")} as replies, k.found, k.total, k.threads
+         select k.key, k.source, k.id, k.thread, a.name as by, k.time, k.hidden, k.deleted,
+           ${top ? "k.replies" : `coalesce(k.said, ${replies("k")})`} as replies, k.found, k.total, k.threads
          from kept k
          left join authors a on a.source = k.source and a.id = k.author
          order by ${order}`,
       )
       .all({
         match,
-        sources: only(db, o.sources),
+        sources,
         source: scope?.source ?? null,
         thread: scope?.thread ?? null,
         since: o.since ?? null,
-        bots: o.bots,
+        until: o.until ?? null,
+        hidden: o.hidden,
         per: scope === null ? defaults.per : o.limit,
         limit: o.limit,
       });
@@ -329,6 +390,8 @@ export namespace Search {
         id: row.id,
         by: row.by,
         time: row.time,
+        hidden: row.hidden,
+        deleted: row.deleted,
         replies: row.replies,
         snippet: Snippet.line(text.get({ match, key: row.key })?.text ?? ""),
       });

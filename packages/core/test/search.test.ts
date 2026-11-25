@@ -83,6 +83,7 @@ const base: Search.ThreadOptions = {
   limit: 20,
   sort: "top",
   bots: false,
+  hidden: false,
 };
 
 const bot = { id: 1, name: "N", bot: 1 };
@@ -204,6 +205,100 @@ const threads: Threads[] = [
     expect: { rows: [["a", 2]], total: 1 },
   },
   {
+    name: "until stops short of its own moment, where since starts",
+    seed: {
+      a: {
+        threads: [
+          thread({ id: 1, title: "A", time: 10 }),
+          thread({ id: 2, title: "A", time: 20 }),
+          thread({ id: 3, title: "A", time: 30 }),
+        ],
+      },
+    },
+    options: { since: 10, until: 30 },
+    expect: {
+      rows: [
+        ["a", 1],
+        ["a", 2],
+      ],
+      total: 2,
+    },
+  },
+  {
+    name: "a row carries what its source says of it",
+    seed: {
+      a: {
+        threads: [thread({ id: 1, title: "A" }), thread({ id: 2, title: "A" })],
+        facts: [{ thread: 1, score: 7, hidden: 0, deleted: 0 }],
+      },
+    },
+    options: { sort: "new" },
+    expect: {
+      order: [
+        ["a", 2],
+        ["a", 1],
+      ],
+      first: { score: null, hidden: 0, deleted: 0 },
+    },
+  },
+  {
+    name: "threads their source hides or has deleted are left out",
+    seed: {
+      a: {
+        threads: [
+          thread({ id: 1, title: "A" }),
+          thread({ id: 2, title: "A" }),
+          thread({ id: 3, title: "A" }),
+        ],
+        facts: [
+          { thread: 2, hidden: 1 },
+          { thread: 3, deleted: 1 },
+        ],
+      },
+    },
+    expect: { rows: [["a", 1]], total: 1 },
+  },
+  {
+    name: "hidden and deleted threads are shown on request, and say so",
+    seed: {
+      a: {
+        threads: [thread({ id: 1, title: "A" })],
+        facts: [{ thread: 1, hidden: 1, deleted: 1 }],
+      },
+    },
+    options: { hidden: true },
+    expect: { rows: [["a", 1]], first: { hidden: 1, deleted: 1 } },
+  },
+  {
+    name: "min leaves out threads scored lower, and those with no score",
+    seed: {
+      a: {
+        threads: [
+          thread({ id: 1, title: "A" }),
+          thread({ id: 2, title: "A" }),
+          thread({ id: 3, title: "A" }),
+        ],
+        facts: [
+          { thread: 1, score: 4 },
+          { thread: 2, score: 5 },
+        ],
+      },
+    },
+    options: { min: 5 },
+    expect: { rows: [["a", 2]], total: 1, first: { score: 5 } },
+  },
+  {
+    name: "a min of nothing keeps threads with no score",
+    seed: {
+      a: {
+        threads: [thread({ id: 1, title: "A" }), thread({ id: 2, title: "A" })],
+        facts: [{ thread: 1, score: -2 }],
+      },
+    },
+    options: { min: 0 },
+    expect: { rows: [["a", 2]], total: 1 },
+  },
+  {
     name: "a thread without a time starts at its first message",
     seed: {
       a: {
@@ -260,6 +355,61 @@ const threads: Threads[] = [
       order: [
         ["a", 1],
         ["a", 2],
+      ],
+    },
+  },
+  {
+    name: "top puts the highest score first, whatever the messages",
+    seed: {
+      a: {
+        threads: [
+          thread({ id: 1, title: "A" }),
+          thread({ id: 2, title: "A" }),
+          thread({ id: 3, title: "A" }),
+        ],
+        messages: [
+          message({ id: 1, thread: 1 }),
+          message({ id: 2, thread: 1 }),
+          message({ id: 3, thread: 1 }),
+        ],
+        facts: [
+          { thread: 1, score: 1 },
+          { thread: 2, score: 9 },
+          { thread: 3, score: 5 },
+        ],
+      },
+    },
+    expect: {
+      order: [
+        ["a", 2],
+        ["a", 3],
+        ["a", 1],
+      ],
+      first: { score: 9, replies: 0 },
+    },
+  },
+  {
+    name: "top ranks a thread with no score by its messages, among scores",
+    seed: {
+      a: {
+        threads: [thread({ id: 1, title: "A" })],
+        facts: [{ thread: 1, score: 2 }],
+      },
+      b: {
+        threads: [thread({ id: 1, title: "A" }), thread({ id: 2, title: "A" })],
+        messages: [
+          message({ id: 1, thread: 1 }),
+          message({ id: 2, thread: 1 }),
+          message({ id: 3, thread: 1 }),
+          message({ id: 4, thread: 2 }),
+        ],
+      },
+    },
+    expect: {
+      order: [
+        ["b", 1],
+        ["a", 1],
+        ["b", 2],
       ],
     },
   },
@@ -408,6 +558,7 @@ const options: Search.MessageOptions = {
   limit: 20,
   sort: "top",
   bots: false,
+  hidden: false,
 };
 
 const hit = (
@@ -556,6 +707,58 @@ const messages: Messages[] = [
     expect: { groups: [["a", 2, [2]]], total: 1 },
   },
   {
+    name: "until leaves out messages from its own moment on",
+    seed: {
+      a: {
+        messages: [
+          hit(1, 1, { time: 10 }),
+          hit(2, 2, { time: 20 }),
+          hit(3, 3, { time: 30 }),
+        ],
+      },
+    },
+    options: { until: 20 },
+    expect: { groups: [["a", 1, [1]]], total: 1 },
+  },
+  {
+    name: "messages their source hides or has deleted are left out",
+    seed: {
+      a: {
+        messages: [hit(1, 1), hit(2, 1), hit(3, 1)],
+        facts: [
+          { message: 2, hidden: 1 },
+          { message: 3, deleted: 1 },
+        ],
+      },
+    },
+    expect: { groups: [["a", 1, [1]]], total: 1 },
+  },
+  {
+    name: "hidden and deleted messages are shown on request, and say so",
+    seed: {
+      a: {
+        messages: [hit(1, 1)],
+        facts: [{ message: 1, hidden: 1, deleted: 1 }],
+      },
+    },
+    options: { hidden: true },
+    expect: {
+      groups: [["a", 1, [1]]],
+      first: { hits: [{ id: 1, hidden: 1, deleted: 1 }] },
+    },
+  },
+  {
+    name: "a group's thread carries its score",
+    seed: {
+      a: {
+        threads: [thread({ id: 1 })],
+        messages: [hit(1, 1)],
+        facts: [{ thread: 1, score: 3 }],
+      },
+    },
+    expect: { first: { head: { id: 1, score: 3, hidden: 0, deleted: 0 } } },
+  },
+  {
     name: "top puts the most direct replies first",
     seed: {
       a: {
@@ -589,6 +792,39 @@ const messages: Messages[] = [
     },
     options: { sort: "new" },
     expect: { first: { hits: [{ id: 1, replies: 1 }] } },
+  },
+  {
+    name: "the replies a source counts to a message stand over the ones held",
+    seed: {
+      a: {
+        messages: [
+          hit(1, 1, { time: 1 }),
+          hit(2, 1, { time: 2 }),
+          message({ id: 3, thread: 1, parent: 2 }),
+          message({ id: 4, thread: 1, parent: 2 }),
+        ],
+        facts: [{ message: 1, replies: 7 }],
+      },
+    },
+    expect: {
+      first: {
+        hits: [
+          { id: 1, replies: 7 },
+          { id: 2, replies: 2 },
+        ],
+      },
+    },
+  },
+  {
+    name: "and they do under every sort",
+    seed: {
+      a: {
+        messages: [hit(1, 1), message({ id: 2, thread: 1, parent: 1 })],
+        facts: [{ message: 1, replies: 0 }],
+      },
+    },
+    options: { sort: "new" },
+    expect: { first: { hits: [{ id: 1, replies: 0 }] } },
   },
   {
     name: "rank puts the best match first",

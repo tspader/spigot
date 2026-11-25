@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { Clock } from "./clock";
 import { Fail } from "./fail";
 import { Limit } from "./limit";
@@ -30,7 +31,28 @@ export namespace Http {
   export const method = (request: Request): string =>
     request.body === undefined ? "GET" : "POST";
 
-  export type Client = { json: (request: Request) => Promise<unknown> };
+  // Json is whatever the host answered; read is that answer in the shape its
+  // caller expects.
+  export type Client = {
+    json: (request: Request) => Promise<unknown>;
+    read: <T>(request: Request, schema: z.ZodType<T>) => Promise<T>;
+  };
+
+  // An answer that is not in the shape its caller reads is the request's
+  // bad response, whichever layer of the answer it was found in.
+  export function shaped<T>(
+    schema: z.ZodType<T>,
+    value: unknown,
+    request: Request,
+  ): T {
+    const result = schema.safeParse(value);
+    if (result.success) return result.data;
+    throw new Fail.Error("bad-response", {
+      method: method(request),
+      url: request.url,
+      reason: z.prettifyError(result.error),
+    });
+  }
 
   export type Reply = { status: number; headers: Headers };
 
@@ -155,5 +177,7 @@ export namespace Http {
 
   export const client = (d: Deps): Client => ({
     json: (request) => json(d, request),
+    read: async (request, schema) =>
+      shaped(schema, await json(d, request), request),
   });
 }

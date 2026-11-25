@@ -1,6 +1,4 @@
 import { defaultTheme as t } from "@spader/zargs";
-import type { Search as HnSearch } from "@spigot/core/hn/search";
-import { Thread as HnThread } from "@spigot/core/hn/thread";
 import type { Provider } from "@spigot/core/provider";
 import type { Run } from "@spigot/core/run";
 import type { Search } from "@spigot/core/search";
@@ -15,6 +13,7 @@ export namespace Render {
     cap: number;
     depth: number;
     limit: number;
+    hidden: boolean;
     link: (at: Provider.Link) => string | null;
   };
 
@@ -55,13 +54,29 @@ export namespace Render {
   const some = <T>(value: T | null | undefined): T[] =>
     value === null || value === undefined ? [] : [value];
 
-  const by = (post: Thread.Post) => post.by ?? "[unknown]";
+  // What its source says of a row: its score, and whether the source hides
+  // it or has deleted it.
+  type Said = { score?: number | null; hidden: number; deleted: number };
+
+  const points = (s: Said): string[] =>
+    s.score === null || s.score === undefined
+      ? []
+      : [count(s.score, "point", "points")];
+
+  const marks = (s: Said): string[] => [
+    ...(s.hidden === 1 ? ["[hidden]"] : []),
+    ...(s.deleted === 1 ? ["[deleted]"] : []),
+  ];
+
+  const by = (post: Thread.Post) =>
+    post.deleted === 1 ? "[deleted]" : (post.by ?? "[unknown]");
 
   function facts(post: Thread.Post, replies: number): string[] {
     return [
       by(post),
       when(post.time),
       ...(replies > 0 ? [count(replies, "reply", "replies")] : []),
+      ...(post.hidden === 1 ? ["[hidden]"] : []),
     ];
   }
 
@@ -72,8 +87,9 @@ export namespace Render {
       ref(source, id),
       ...(h === null
         ? ["[thread not held]"]
-        : [...some(h.container), ...some(h.by), when(h.time)]),
+        : [...some(h.container), ...some(h.by), when(h.time), ...points(h)]),
       count(w.replies, "message", "messages"),
+      ...(h === null ? [] : marks(h)),
     ];
     const top = [
       ...some(h?.title),
@@ -141,7 +157,11 @@ export namespace Render {
         : w.rows.length === 0
           ? `none left of ${count(w.total, one, many)}`
           : `showing ${w.offset + 1}–${w.offset + w.rows.length} of ${count(w.total, one, many)}`;
-    return [shown, ...depth].join(" · ");
+    const hidden =
+      w.hidden > 0
+        ? [`${w.hidden.toLocaleString("en-US")} hidden (--hidden)`]
+        : [];
+    return [shown, ...depth, ...hidden].join(" · ");
   }
 
   // A reply whose parent is not held hangs at the top, so it says what it answers.
@@ -191,6 +211,7 @@ export namespace Render {
         ? []
         : ["--depth", String(o.depth)]),
       ...(o.cap === defaults.cap ? [] : ["--cap", String(o.cap)]),
+      ...(o.hidden ? ["--hidden"] : []),
     ];
     return ["", `… ${rest} more: ${args.join(" ")}`];
   }
@@ -381,8 +402,10 @@ export namespace Render {
 
   const filters = (o: Search.Filter) => [
     ...(o.since === undefined ? [] : [`since ${day(o.since)}`]),
+    ...(o.until === undefined ? [] : [`until ${day(o.until)}`]),
     ...(o.sources === undefined ? [] : [`in ${o.sources.join(", ")}`]),
     ...(o.bots ? ["bots included"] : []),
+    ...(o.hidden ? ["hidden and deleted included"] : []),
   ];
 
   // On a terminal a thread's title leads to its page.
@@ -397,7 +420,9 @@ export namespace Render {
           h.title ?? "[untitled]",
           ink.link(link(h.source, { thread: h.id }) ?? h.link),
         ),
+        ...points(h).map((p) => seg(p, ink.dim)),
         seg(count(h.replies, "message", "messages"), ink.dim),
+        ...marks(h).map((m) => seg(m, ink.dim)),
         seg(ref(h.source, h.id), ink.dim),
       ]),
       4,
@@ -416,10 +441,19 @@ export namespace Render {
   }
 
   const sorts = {
-    top: "most messages first",
     rank: "best match first",
     new: "newest first",
   };
+
+  // The top threads go by their score where their source keeps one and by
+  // their messages where it does not, so the order is named for what is shown.
+  function top(rows: Search.Head[]): string {
+    const scored = rows.filter((h) => h.score !== null).length;
+    if (scored === 0) return "most messages first";
+    return scored === rows.length
+      ? "most points first"
+      : "most points or messages first";
+  }
 
   function threads(
     r: Search.Threads,
@@ -431,8 +465,9 @@ export namespace Render {
       r.total === 0
         ? "no threads match"
         : `${count(r.total, "thread", "threads")} · showing ${r.rows.length}`,
-      sorts[o.sort],
+      o.sort === "top" ? top(r.rows) : sorts[o.sort],
       ...filters(o),
+      ...(o.min === undefined ? [] : [`≥ ${count(o.min, "point", "points")}`]),
     ].join(" · ");
     return [
       ink.dim(summary),
@@ -463,8 +498,10 @@ export namespace Render {
       "--thread",
       ref(g.source, g.thread),
       ...(o.since === undefined ? [] : ["-s", day(o.since)]),
+      ...(o.until === undefined ? [] : ["-u", day(o.until)]),
       ...(o.sort === "top" ? [] : ["--sort", o.sort]),
       ...(o.bots ? ["--bots"] : []),
+      ...(o.hidden ? ["--hidden"] : []),
     ];
     return [`  ${ink.dim(`[+${rest} more: ${args.join(" ")}]`)}`];
   }
@@ -505,6 +542,7 @@ export namespace Render {
         ...(h.replies > 0
           ? [seg(count(h.replies, "reply", "replies"), ink.dim)]
           : []),
+        ...marks(h).map((m) => seg(m, ink.dim)),
         seg(ref(g.source, h.id), both(ink.link(page), ink.dim)),
       ];
       const [top, ...rest] = hit(facts, h.snippet, ink);
@@ -550,7 +588,7 @@ export namespace Render {
 
   export function search(
     r: Found,
-    o: Search.MessageOptions,
+    o: Search.MessageOptions & Pick<Search.ThreadOptions, "min">,
     link: Link,
     term: Term,
   ): string {
@@ -567,271 +605,6 @@ export namespace Render {
     return [
       ...sections.flatMap((s, n) => (n === 0 ? s : ["", "", ...s])),
       ...(hints.length === 0 ? [] : ["", ...hints.map(i.dim)]),
-    ].join("\n");
-  }
-
-  type Picked = { source?: string };
-
-  const hn = (o: Picked, ...args: string[]): string =>
-    [
-      "spigot hn",
-      ...args,
-      ...(o.source === undefined ? [] : ["--source", shell(o.source)]),
-    ].join(" ");
-
-  const since = (ms?: number) => (ms === undefined ? [] : [`since ${day(ms)}`]);
-
-  function story(s: HnSearch.Story, ink: Ink): string {
-    return lay(
-      ink.term,
-      0,
-      fields([
-        seg(day(s.time), ink.dim),
-        ...(s.type === "story" ? [] : [seg(s.type ?? "[untyped]", ink.place)]),
-        prose(s.title ?? "[untitled]", ink.link(s.link)),
-        seg(count(s.score ?? 0, "point", "points"), ink.dim),
-        ...(s.descendants === null
-          ? []
-          : [seg(count(s.descendants, "comment", "comments"), ink.dim)]),
-        ...(s.dead === 1 ? [seg("[dead]", ink.dim)] : []),
-        ...(s.deleted === 1 ? [seg("[deleted]", ink.dim)] : []),
-        seg(String(s.id), ink.dim),
-      ]),
-      4,
-    );
-  }
-
-  const points = {
-    top: "most points first",
-    new: "newest first",
-  };
-
-  export function stories(
-    r: HnSearch.Stories,
-    o: HnSearch.StoryOptions & Picked,
-    term: Term,
-  ): string {
-    const i = ink(term);
-    const summary = [
-      r.total === 0
-        ? "no stories match"
-        : `${count(r.total, "story", "stories")} · showing ${r.rows.length}`,
-      points[o.sort],
-      ...since(o.since),
-      ...(o.min > 0 ? [`≥ ${count(o.min, "point", "points")}`] : []),
-      ...(o.dead ? ["dead and deleted included"] : []),
-    ].join(" · ");
-    const rows = spaced(
-      r.rows.map((s) => [
-        story(s, i),
-        ...some(s.link).map((l) => `  ${i.place(l)}`),
-        ...(s.snippet === null ? [] : quote(s.snippet, 2, i)),
-      ]),
-    );
-    const hint =
-      r.rows.length === 0
-        ? []
-        : ["", i.dim(`${hn(o, "thread <id>")} reads a story and its comments`)];
-    return [i.dim(summary), ...rows, ...hint].join("\n");
-  }
-
-  function rest(
-    g: HnSearch.Group,
-    o: HnSearch.CommentOptions & Picked,
-    ink: Ink,
-  ): string[] {
-    const left = g.total - g.hits.length;
-    if (left <= 0) return [];
-    if (o.in !== undefined || g.thread === null)
-      return [`  ${ink.dim(`[+${left} more: raise -n]`)}`];
-    const args = [
-      "comments",
-      shell(o.query),
-      "--in",
-      shell(String(g.thread)),
-      ...(o.since === undefined ? [] : ["-s", day(o.since)]),
-      ...(o.sort === "top" ? [] : ["--sort", o.sort]),
-    ];
-    return [`  ${ink.dim(`[+${left} more: ${hn(o, ...args)}]`)}`];
-  }
-
-  function discussion(
-    g: HnSearch.Group,
-    o: HnSearch.CommentOptions & Picked,
-    ink: Ink,
-  ): string[] {
-    const head =
-      g.story !== null
-        ? [story(g.story, ink)]
-        : [
-            lay(
-              ink.term,
-              0,
-              fields([
-                seg("[story not in the database]", ink.dim),
-                seg(String(g.thread ?? "?"), ink.dim),
-              ]),
-            ),
-          ];
-    const hits = g.hits.flatMap((h) =>
-      hit(
-        [
-          seg(day(h.time), ink.dim),
-          seg(h.by ?? "[unknown]", ink.who),
-          ...(h.replies > 0
-            ? [seg(count(h.replies, "reply", "replies"), ink.dim)]
-            : []),
-          seg(String(h.id), ink.dim),
-        ],
-        h.snippet,
-        ink,
-      ),
-    );
-    return [...head, ...hits, ...rest(g, o, ink)];
-  }
-
-  export function comments(
-    r: HnSearch.Comments,
-    o: HnSearch.CommentOptions & Picked,
-    term: Term,
-  ): string {
-    const i = ink(term);
-    const shown = r.groups.reduce((n, g) => n + g.hits.length, 0);
-    const summary = [
-      r.total === 0
-        ? "no comments match"
-        : `${count(r.total, "comment", "comments")} in ${count(r.threads, "thread", "threads")} · showing ${shown} in ${count(r.groups.length, "thread", "threads")}`,
-      orders[o.sort],
-      ...since(o.since),
-    ].join(" · ");
-    const hint =
-      shown === 0
-        ? []
-        : [
-            "",
-            i.dim(
-              `${hn(o, "thread <id>")} reads a comment with its story, parents, and replies`,
-            ),
-          ];
-    return [
-      i.dim(summary),
-      ...spaced(r.groups.map((g) => discussion(g, o, i))),
-      ...hint,
-    ].join("\n");
-  }
-
-  type Look = Picked & {
-    cap: number;
-    depth: number;
-    limit: number;
-    dead: boolean;
-  };
-
-  const writer = (item: HnThread.Item) =>
-    item.deleted === 1 ? "[deleted]" : (item.by ?? "[unknown]");
-
-  function said(item: HnThread.Item, replies: number): string[] {
-    const counted =
-      item.descendants !== null
-        ? [count(item.descendants, "comment", "comments")]
-        : replies > 0
-          ? [count(replies, "reply", "replies")]
-          : [];
-    return [
-      writer(item),
-      when(item.time),
-      ...(item.score === null ? [] : [count(item.score, "point", "points")]),
-      ...counted,
-      ...(item.dead === 1 ? ["[dead]"] : []),
-    ];
-  }
-
-  function body(item: HnThread.Item, o: Look): string[] {
-    return [
-      ...some(item.title),
-      ...some(item.link),
-      ...(item.text === null
-        ? []
-        : [...(item.title === null ? [] : [""]), cap(item.text, o.cap)]),
-    ];
-  }
-
-  function heading(w: HnThread.Window, o: Look): string[] {
-    const s = w.story;
-    const story =
-      s === null || s.id === w.focus.id
-        ? []
-        : [[s.id, ...some(s.type), s.title ?? "[untitled]"].join("  ")];
-    const path = w.path.map(
-      (p) => `↳ ${p.id}  ${writer(p)}: ${line(p.text ?? "", 100)}`,
-    );
-    return [
-      ...story,
-      ...path,
-      [w.focus.id, ...some(w.focus.type), ...said(w.focus, w.replies)].join(
-        "  ",
-      ),
-      ...body(w.focus, o),
-    ];
-  }
-
-  function tally(w: HnThread.Window, o: Look): string {
-    const depth = o.depth > 0 ? [`depth ≤ ${o.depth}`] : [];
-    const hidden =
-      w.dead > 0
-        ? [`${count(w.dead, "dead reply", "dead replies")} hidden (--dead)`]
-        : [];
-    const shown =
-      w.total === 0
-        ? "no replies"
-        : w.rows.length === 0
-          ? `none left of ${count(w.total, "reply", "replies")}`
-          : `showing ${w.offset + 1}–${w.offset + w.rows.length} of ${count(w.total, "reply", "replies")}`;
-    return [shown, ...depth, ...hidden].join(" · ");
-  }
-
-  function reply(r: HnThread.Row, o: Look): string[] {
-    const text =
-      r.post.text === null ? [] : [indent(cap(r.post.text, o.cap), r.depth)];
-    const fold =
-      r.folded > 0
-        ? [
-            `${pad(r.depth + 1)}[${count(r.folded, "reply", "replies")}: ${hn(o, "thread", shell(String(r.post.id)))}]`,
-          ]
-        : [];
-    return [
-      "",
-      `${pad(r.depth)}▌ ${[r.post.id, ...said(r.post, r.replies)].join("  ")}`,
-      ...text,
-      ...fold,
-    ];
-  }
-
-  function onward(w: HnThread.Window, o: Look): string[] {
-    if (w.next === null) return [];
-    const left = w.total - w.offset - w.rows.length;
-    const args = [
-      "thread",
-      shell(String(w.focus.id)),
-      "--after",
-      shell(String(w.next)),
-      ...(o.limit === HnThread.defaults.limit ? [] : ["-n", String(o.limit)]),
-      ...(o.depth === HnThread.defaults.depth
-        ? []
-        : ["--depth", String(o.depth)]),
-      ...(o.cap === defaults.cap ? [] : ["--cap", String(o.cap)]),
-      ...(o.dead ? ["--dead"] : []),
-    ];
-    return ["", `… ${left} more: ${hn(o, ...args)}`];
-  }
-
-  export function item(w: HnThread.Window, o: Look): string {
-    return [
-      ...heading(w, o),
-      "",
-      tally(w, o),
-      ...w.rows.flatMap((r) => reply(r, o)),
-      ...onward(w, o),
     ].join("\n");
   }
 

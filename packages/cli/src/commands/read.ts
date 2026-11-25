@@ -13,6 +13,7 @@ export namespace Read {
     depth: z.number().int().min(0),
     after: Shared.Id.optional(),
     cap: z.number().int().min(0),
+    hidden: z.boolean(),
   });
 
   const command = (
@@ -50,6 +51,11 @@ export namespace Read {
         description: "max characters per message; 0 for no cap",
         default: Render.defaults.cap,
       },
+      hidden: {
+        type: "boolean",
+        description: "include replies their source hides, like flagged ones",
+        default: false,
+      },
     },
     handler: (argv) =>
       Shared.guard(async () => {
@@ -61,7 +67,12 @@ export namespace Read {
           .then(() =>
             Thread.window(
               Thread.load(Store.find(db, a.ref.source), at(a.ref.id)),
-              { limit: a.limit, depth: a.depth, after: a.after },
+              {
+                limit: a.limit,
+                depth: a.depth,
+                after: a.after,
+                hidden: a.hidden,
+              },
             ),
           )
           .finally(() => db.close());
@@ -77,7 +88,7 @@ export namespace Read {
   export const thread = (d: Shared.Deps): Command =>
     command(
       d,
-      "Show a thread and its messages as plain text, replies under what they answer, oldest first",
+      "Show a thread and its messages as plain text, replies under what they answer, in their source's order where it has one, else oldest first",
       (id) => ({ thread: id }),
     );
 

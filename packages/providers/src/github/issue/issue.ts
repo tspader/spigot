@@ -1,0 +1,140 @@
+import { z } from "zod";
+import { Keep, Provider, State, type Store } from "@spigot/core/sdk";
+import { Github } from "../github";
+import { Api } from "./api";
+
+export namespace Issue {
+  export const Config = z.strictObject({
+    repo: Github.Repo,
+    token: Github.Token.optional(),
+    api: Github.Base,
+  });
+  export type Config = z.infer<typeof Config>;
+
+  export type Options = { page: number; chunk: number };
+
+  export const defaults: Options = { page: 100, chunk: 1000 };
+
+  const authors = (user: Api.User | null): Store.Author[] =>
+    user === null
+      ? []
+      : [{ id: user.id, name: user.login, bot: user.type === "Bot" ? 1 : 0 }];
+
+  export const readers: Record<string, Keep.Reader> = {
+    issue: Keep.reader(Api.Issue, (i) => ({
+      authors: authors(i.user),
+      threads: [
+        {
+          id: i.number,
+          container: null,
+          author: i.user?.id ?? null,
+          time: Date.parse(i.created_at),
+          title: i.title,
+          text: Provider.blank(i.body),
+          link: null,
+        },
+      ],
+    })),
+    comment: Keep.reader(Api.Comment, (c) => ({
+      authors: authors(c.user),
+      messages: [
+        {
+          id: c.id,
+          thread: Number(c.issue_url.split("/").at(-1)),
+          parent: null,
+          author: c.user?.id ?? null,
+          time: Date.parse(c.created_at),
+          text: Provider.blank(c.body),
+        },
+      ],
+    })),
+  };
+
+  // GitHub orders and filters on a hidden time that the updated_at it returns
+  // can trail or lead by years, so no row's updated_at is a safe next since.
+  // A jump to a later since is kept only if the last row before it comes back,
+  // which proves nothing between them was skipped; otherwise the crawl turns
+  // the page from where it was.
+  const Jump = z.object({ since: z.string(), anchor: z.number().int() });
+
+  const Mark = z.object({
+    since: z.string().nullable(),
+    page: z.number().int(),
+    jump: Jump.nullable().default(null),
+  });
+  type Mark = z.infer<typeof Mark>;
+
+  const Cursor = z.object({ issues: Mark, comments: Mark });
+  type Cursor = z.infer<typeof Cursor>;
+
+  const start: Mark = { since: null, page: 1, jump: null };
+
+  const lists = [
+    ["issues", Api.issues],
+    ["comments", Api.comments],
+  ] as const;
+
+  const later = (a: string | null, b: string | null) =>
+    a === null || (b !== null && b > a) ? b : a;
+
+  const next = (here: Mark, batch: Api.Batch, full: boolean): Mark => {
+    const last = batch.entries.at(-1);
+    const since = later(here.since, batch.top);
+    const step = { since: here.since, page: full ? here.page + 1 : here.page };
+    return last === undefined || since === null || since === here.since
+      ? { ...step, jump: null }
+      : { ...step, jump: { since, anchor: last.id } };
+  };
+
+  const landed = (mark: Mark, batch: Api.Batch): Mark | null => {
+    const { jump } = mark;
+    if (jump === null) return mark;
+    return batch.entries.some((entry) => entry.id === jump.anchor)
+      ? { since: jump.since, page: 1, jump: null }
+      : null;
+  };
+
+  const cursor = "cursor";
+
+  const held = (ctx: Provider.Ctx<Config>): Cursor =>
+    State.read(ctx.db, cursor, Cursor) ?? { issues: start, comments: start };
+
+  export const provider = (o: Options = defaults): Provider.Provider<Config> =>
+    Provider.define({
+      name: "github-issues",
+      config: Config,
+      pace: { gap: 1000, keep: 0.2 },
+
+      async run(ctx) {
+        const state = held(ctx);
+        for (const [name, list] of lists) {
+          const pass = { full: true };
+          while (pass.full && !ctx.signal.aborted) {
+            const mark = state[name];
+            const query =
+              mark.jump === null ? mark : { since: mark.jump.since, page: 1 };
+            const batch = await list(ctx.http, ctx.config, {
+              ...query,
+              count: o.page,
+            });
+            const here = landed(mark, batch);
+            if (here === null) state[name] = { ...mark, jump: null };
+            else {
+              pass.full = batch.entries.length === o.page;
+              state[name] = next(here, batch, pass.full);
+            }
+            Keep.save(ctx, readers, batch.entries, () =>
+              State.write(ctx.db, cursor, state),
+            );
+          }
+        }
+      },
+
+      async replay(ctx) {
+        Keep.replay(ctx, readers, o.chunk);
+      },
+
+      link: (config, at) =>
+        `https://github.com/${config.repo}/issues/${at.thread}${at.message === undefined ? "" : `#issuecomment-${at.message}`}`,
+    });
+}

@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { z } from "zod";
-import { Providers } from "@spigot/core/providers";
+import { Providers } from "@spigot/providers/providers";
 import type { Run } from "@spigot/core/run";
 
 export namespace Fail {

@@ -3,11 +3,12 @@ import fs from "fs";
 import path from "path";
 import { build } from "@spader/zargs";
 import type { Clock } from "@spigot/core/clock";
-import { Issue } from "@spigot/core/github/issue/issue";
+import { Issue } from "@spigot/providers/github/issue/issue";
 import type { Run } from "@spigot/core/run";
 import type { Schedule } from "@spigot/core/schedule";
 import { Store } from "@spigot/core/store";
 import { Testing as Core } from "@spigot/core/testing";
+import { Fake } from "@spigot/providers/testing";
 import { Daemon } from "../src/commands/daemon";
 import { Config } from "../src/config";
 import { Render } from "../src/render";
@@ -30,7 +31,7 @@ type Test = {
 
 const user = { id: 9, login: "U", type: "User" };
 
-const server: Core.Github = {
+const server: Fake.Github = {
   issues: [1, 2].map((number) => ({
     number,
     updated_at: `2026-01-01T00:00:0${number}Z`,
@@ -193,7 +194,7 @@ function timers(n: number) {
 Testing.each("spigot-daemon", tests, async (it) => {
   const dir = path.join(root, it.name.replaceAll(" ", "-"));
   fs.rmSync(dir, { recursive: true, force: true });
-  const fake = Core.github(server);
+  const fake = Fake.github(server);
   const broken = Bun.serve({
     port: 0,
     fetch: () => new Response(null, { status: 404 }),

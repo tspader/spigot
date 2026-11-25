@@ -122,6 +122,10 @@ const full: Store.Rows = {
   authors: [{ id: 1, name: "A", bot: 1 }],
   threads: [thread({ id: 1, container: 1, author: 1, title: "T" })],
   messages: [message({ id: 1, thread: 1, author: 1, text: "C" })],
+  facts: [
+    { thread: 1, score: 3, hidden: 0, deleted: 0 },
+    { message: 1, hidden: 0, deleted: 1, rank: 2, replies: 5 },
+  ],
 };
 
 const changed: Store.Rows = {
@@ -141,6 +145,7 @@ const changed: Store.Rows = {
   messages: [
     message({ id: 1, thread: 2, parent: 3, author: 2, time: 5, text: "D" }),
   ],
+  facts: [],
 };
 
 const none = { threads: 0, messages: 0 };
@@ -285,6 +290,84 @@ const writes: Write[] = [
       written: [{ threads: 1, messages: 1 }],
     },
   },
+  {
+    name: "a fact said again stands, and what it leaves out stays",
+    writes: [
+      {
+        threads: [thread({ id: 1 })],
+        messages: [message({ id: 1 })],
+        facts: [
+          { thread: 1, score: 1, hidden: 0, deleted: 0 },
+          { message: 1, hidden: 1, rank: 4 },
+        ],
+      },
+      {
+        facts: [
+          { thread: 1, score: 9 },
+          { message: 1, rank: 0 },
+        ],
+      },
+      {
+        facts: [
+          { thread: 1, hidden: 1 },
+          { message: 1, hidden: 0 },
+        ],
+      },
+    ],
+    expect: {
+      rows: {
+        threads: [thread({ id: 1 })],
+        messages: [message({ id: 1 })],
+        facts: [
+          { thread: 1, score: 9, hidden: 1, deleted: 0 },
+          { message: 1, hidden: 0, rank: 0 },
+        ],
+      },
+      written: [{ threads: 1, messages: 1 }, none, none],
+    },
+  },
+  {
+    name: "a fact about a row that is not held is dropped",
+    writes: [
+      {
+        facts: [
+          { thread: 1, score: 1 },
+          { message: 1, rank: 0 },
+        ],
+      },
+      { threads: [thread({ id: 1 })], messages: [message({ id: 1 })] },
+    ],
+    expect: {
+      rows: { threads: [thread({ id: 1 })], messages: [message({ id: 1 })] },
+      written: [none, { threads: 1, messages: 1 }],
+    },
+  },
+  {
+    name: "a thread and a message with one id keep their own facts",
+    writes: [
+      {
+        threads: [thread({ id: 1 }), thread({ id: "1" })],
+        messages: [message({ id: 1 })],
+        facts: [
+          { thread: 1, score: 2 },
+          { thread: "1", score: 3 },
+          { message: 1, deleted: 1 },
+        ],
+      },
+    ],
+    expect: {
+      rows: {
+        threads: [thread({ id: 1 }), thread({ id: "1" })],
+        messages: [message({ id: 1 })],
+        facts: [
+          { thread: 1, score: 2 },
+          { thread: "1", score: 3 },
+          { message: 1, deleted: 1 },
+        ],
+      },
+      written: [{ threads: 2, messages: 1 }],
+    },
+  },
 ];
 
 Testing.each("Store.write", writes, (it) => {
@@ -304,6 +387,21 @@ const changes: Change[] = [
   {
     name: "a new row changes the index",
     again: { threads: [thread({ id: 2 })] },
+    expect: true,
+  },
+  {
+    name: "a fact that says what is held changes nothing",
+    again: {
+      facts: [
+        { thread: 1, score: 3 },
+        { message: 1, rank: 2 },
+      ],
+    },
+    expect: false,
+  },
+  {
+    name: "a fact that says something new changes the index",
+    again: { facts: [{ thread: 1, score: 4 }] },
     expect: true,
   },
 ];
@@ -498,6 +596,10 @@ const mine: Store.Rows = Testing.rows({
   authors: [{ id: 1, name: "A", bot: 0 }],
   threads: [thread({ id: 1, title: "A" })],
   messages: [message({ id: 1, thread: 1 })],
+  facts: [
+    { thread: 1, score: 1 },
+    { message: 1, rank: 1 },
+  ],
 });
 
 const theirs: Store.Rows = Testing.rows({
@@ -505,6 +607,10 @@ const theirs: Store.Rows = Testing.rows({
   authors: [{ id: 1, name: "B", bot: 1 }],
   threads: [thread({ id: 1, title: "B" })],
   messages: [message({ id: 1, thread: 1, text: "B" })],
+  facts: [
+    { thread: 1, score: 2 },
+    { message: 1, hidden: 1 },
+  ],
 });
 
 const acts = { write: () => {}, clear: Store.clear };
@@ -526,10 +632,19 @@ Testing.each("Store sources", aparts, (it) => {
   const a = Testing.scope(mine);
   const b = Testing.scope(theirs, "b", a.db);
   acts[it.act](a);
-  expect({ a: Testing.dump(a), b: Testing.dump(b) }).toEqual({
+  const held = { a: Testing.dump(a), b: Testing.dump(b) };
+  expect(held).toEqual({
     a: Testing.rows(it.expect.a),
     b: Testing.rows(it.expect.b),
   });
+  // A fact left behind would be read as the next row's to take its key.
+  const facts = a.db
+    .query<
+      { n: number },
+      []
+    >("select (select count(*) from threads_facts) + (select count(*) from messages_facts) as n")
+    .get()!.n;
+  expect(facts).toBe(held.a.facts.length + held.b.facts.length);
 });
 
 type Count = {

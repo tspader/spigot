@@ -33,11 +33,26 @@ export namespace Store {
     text: string | null;
   };
 
+  // What a source says of a row it already gave, which can change where the
+  // row cannot: a thread's score, whether the source hides a row or has
+  // deleted it, a message's place among the replies to its parent, and how
+  // many replies the source counts to it. A field left out stays as it was.
+  export type Fact =
+    | { thread: Id; score?: number; hidden?: number; deleted?: number }
+    | {
+        message: Id;
+        hidden?: number;
+        deleted?: number;
+        rank?: number;
+        replies?: number;
+      };
+
   export type Rows = {
     containers: Container[];
     authors: Author[];
     threads: Thread[];
     messages: Message[];
+    facts: Fact[];
   };
 
   export type Batch = Partial<Rows>;
@@ -71,6 +86,7 @@ create table if not exists authors (
   bot    integer not null default 0,
   primary key (source, id)
 ) without rowid;
+create index if not exists authors_bots on authors(source, id) where bot = 1;
 create table if not exists threads (
   key       integer primary key,
   source    integer not null,
@@ -100,6 +116,19 @@ create table if not exists counts (
   source   integer primary key,
   threads  integer not null default 0,
   messages integer not null default 0
+);
+create table if not exists threads_facts (
+  key     integer primary key,
+  score   integer,
+  hidden  integer,
+  deleted integer
+);
+create table if not exists messages_facts (
+  key     integer primary key,
+  hidden  integer,
+  deleted integer,
+  rank    integer,
+  replies integer
 );
 `;
 
@@ -177,20 +206,51 @@ insert into counts (source, threads, messages)
 
   type Value = string | number | null;
 
-  const columns: { [K in keyof Rows]: string[] } = {
+  type Table = Exclude<keyof Rows, "facts">;
+
+  const columns: { [K in Table]: string[] } = {
     containers: ["name"],
     authors: ["name", "bot"],
     threads: ["container", "author", "time", "title", "text", "link"],
     messages: ["thread", "parent", "author", "time", "text"],
   };
 
-  const order = Object.keys(columns) as (keyof Rows)[];
+  const order = Object.keys(columns) as Table[];
 
-  const insert = (table: keyof Rows, c: string[]) =>
+  const insert = (table: Table, c: string[]) =>
     `insert or ignore into ${table} (source, id, ${c.join(", ")})
   values ($source, $id, ${c.map((name) => `$${name}`).join(", ")})`;
 
-  // A row already held is left as it is: the first write of an id is the only one.
+  const said = {
+    threads: ["score", "hidden", "deleted"],
+    messages: ["hidden", "deleted", "rank", "replies"],
+  };
+
+  type Said = keyof typeof said;
+
+  const next = (name: string) => `coalesce(excluded.${name}, ${name})`;
+
+  // Facts sit beside their row, under its key, so the row itself is never
+  // written again. A fact about a row that is not held is dropped, and one
+  // that says what is already held writes nothing.
+  const note = (table: Said) =>
+    `insert into ${table}_facts (key, ${said[table].join(", ")})
+  select key, ${said[table].map((name) => `$${name}`).join(", ")}
+  from ${table} where source = $source and id = $id
+  on conflict (key) do update set
+    ${said[table].map((name) => `${name} = ${next(name)}`).join(", ")}
+  where ${said[table].map((name) => `${next(name)} is not ${name}`).join(" or ")}`;
+
+  const told = (table: Said, fact: Fact): Record<string, Value> =>
+    Object.fromEntries(
+      said[table].map((name) => [
+        name,
+        (fact as Record<string, Value | undefined>)[name] ?? null,
+      ]),
+    );
+
+  // A row already held is left as it is: the first write of an id is the
+  // only one. A fact goes the other way: the last one said stands.
   export function write(at: Scope, batch: Batch): Written {
     const written = { containers: 0, authors: 0, threads: 0, messages: 0 };
     at.db.transaction(() => {
@@ -200,6 +260,14 @@ insert into counts (source, threads, messages)
         );
         for (const row of batch[table] ?? [])
           written[table] += put.run({ ...row, source: at.source }).changes;
+      }
+      for (const fact of batch.facts ?? []) {
+        const table = "thread" in fact ? "threads" : "messages";
+        at.db.query<unknown, Record<string, Value>>(note(table)).run({
+          ...told(table, fact),
+          source: at.source,
+          id: "thread" in fact ? fact.thread : fact.message,
+        });
       }
       if (written.threads + written.messages > 0)
         at.db
@@ -220,6 +288,13 @@ insert into counts (source, threads, messages)
     at.db.transaction(() => {
       for (const f of search)
         at.db.query<unknown, [number]>(forget(f)).run(at.source);
+      for (const table of Object.keys(said))
+        at.db
+          .query<
+            unknown,
+            [number]
+          >(`delete from ${table}_facts where key in (select key from ${table} where source = ?)`)
+          .run(at.source);
       for (const table of order.toReversed())
         at.db
           .query<unknown, [number]>(`delete from ${table} where source = ?`)

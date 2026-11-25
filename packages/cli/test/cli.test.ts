@@ -2,9 +2,10 @@ import { afterAll, expect } from "bun:test";
 import fs from "fs";
 import path from "path";
 import { build } from "@spader/zargs";
-import { Issue } from "@spigot/core/github/issue/issue";
+import { Issue } from "@spigot/providers/github/issue/issue";
 import { Store } from "@spigot/core/store";
 import { Testing as Core } from "@spigot/core/testing";
+import { Fake } from "@spigot/providers/testing";
 import { Cli } from "../src/cli";
 import { Config } from "../src/config";
 import { Render } from "../src/render";
@@ -19,7 +20,7 @@ type Test = {
 
 const user = { id: 9, login: "U", type: "User" };
 
-const server: Core.Github = {
+const server: Fake.Github = {
   issues: [1, 2].map((number) => ({
     number,
     updated_at: `2026-01-01T00:00:0${number}Z`,
@@ -68,7 +69,7 @@ const tests: Test[] = [
 Testing.each("spigot", tests, async (it) => {
   const dir = path.join(Testing.tmp, it.name.replaceAll(" ", "-"));
   fs.rmSync(dir, { recursive: true, force: true });
-  const fake = Core.github(server);
+  const fake = Fake.github(server);
   const config: Config = {
     dir,
     sources: {

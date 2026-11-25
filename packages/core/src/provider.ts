@@ -21,10 +21,12 @@ export namespace Provider {
 
   export type Link = { thread: Store.Id; message?: Store.Id };
 
-  // A provider fetches from one kind of source and emits what it finds.
-  // Everything else it holds (cursors, payloads, side data) lives in its own
-  // file, written however it likes. It emits before it moves its own cursor,
-  // so a page cut short is fetched and emitted again, which changes nothing.
+  // A provider fetches from one kind of source and emits what it finds: rows,
+  // and the facts its source goes on saying of them. Everything else it holds
+  // (cursors, payloads, what it steers by) lives in its own file, written
+  // however it likes and read by nothing else. It emits before it moves its
+  // own cursor, so a page cut short is fetched and emitted again, which
+  // changes nothing.
   export type Provider<C> = {
     name: string;
     config: z.ZodType<C>;
@@ -37,6 +39,10 @@ export namespace Provider {
   export type Any = Provider<any>;
 
   export const define = <C>(provider: Provider<C>): Provider<C> => provider;
+
+  // A text with nothing in it says nothing, so a row holds none.
+  export const blank = (text: string | null | undefined): string | null =>
+    text === undefined || text === null || text === "" ? null : text;
 
   const pragmas = `
 pragma journal_mode = wal;
