@@ -55,7 +55,7 @@
     },
   },
   "catalog": {
-    "@spader/zargs": "1.3.0",
+    "@spader/zargs": "1.4.1",
     "@tsconfig/bun": "1.0.10",
     "@types/bun": "1.3.13",
     "consola": "^3.4.2",
@@ -64,7 +64,7 @@
     "zod": "^4.3.6",
   },
   "packages": {
-    "@spader/zargs": ["@spader/zargs@1.3.0", "", { "dependencies": { "yargs": "^17.7.2" } }, "sha512-cTuldI1nTMpgI0d4u2OEhSgf3mBfjszg6g/i2FAspUBKbAjP6DLEUxoBObG9/2J/fBHLBObkMlLk0KMcIq4BhA=="],
+    "@spader/zargs": ["@spader/zargs@1.4.1", "", { "dependencies": { "yargs": "^17.7.2" } }, "sha512-qCCLuk7skBsYBz4n6NVXIWsrE5aiZxFSbUuODjzPAReIQ6K0Ju2zOf9yNzulj4uQ6cggYhJwhdWTmOM2WBpX8Q=="],
 
     "@spigot/cli": ["@spigot/cli@workspace:packages/cli"],
 
