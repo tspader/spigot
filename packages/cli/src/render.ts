@@ -1,4 +1,10 @@
-import { defaultTheme as t } from "@spader/zargs";
+import {
+  defaultTheme as t,
+  formatTable,
+  plainTheme,
+  rgb,
+  type TableOptions,
+} from "@spader/zargs";
 import type { Provider } from "@spigot/core/provider";
 import type { Run } from "@spigot/core/run";
 import type { Search } from "@spigot/core/search";
@@ -245,6 +251,56 @@ export namespace Render {
   type Paint = (text: string) => string;
 
   const bare: Paint = (text) => text;
+
+  // A provider kind gets its hue from its name, out of the ones spn paints
+  // names with, at the same saturation and value.
+  const hues = [30, 40, 50, 60, 160, 180, 200, 220, 240, 250, 280, 310, 340];
+
+  // FNV-1a, so a name keeps its hue from run to run.
+  const hash = (text: string): number =>
+    [...new TextEncoder().encode(text)].reduce(
+      (h, byte) => Math.imul(h ^ byte, 0x01000193) >>> 0,
+      0x811c9dc5,
+    );
+
+  function hsv(h: number, s: number, v: number): [number, number, number] {
+    const at = (n: number) => {
+      const k = (n + h / 60) % 6;
+      return Math.trunc((v - v * s * Math.max(0, Math.min(k, 4 - k, 1))) * 255);
+    };
+    return [at(5), at(3), at(1)];
+  }
+
+  export const kind = (term: Term, name: string): Paint =>
+    term.color ? rgb(...hsv(hues[hash(name) % hues.length]!, 0.4, 0.75)) : bare;
+
+  // A table under a dim heading, no wider than the terminal.
+  export const table = (
+    term: Term,
+    headers: string[],
+    columns: string[][],
+    o: Pick<TableOptions, "format" | "truncate"> = {},
+  ): string =>
+    formatTable(headers, columns, {
+      ...o,
+      maxWidth: term.width ?? Infinity,
+      theme: term.color ? t : plainTheme,
+    }).join("\n");
+
+  // How long, in its largest whole unit.
+  export function span(ms: number): string {
+    const s = Math.max(0, Math.floor(ms / 1000));
+    const units: [number, string][] = [
+      [86_400, "d"],
+      [3_600, "h"],
+      [60, "m"],
+    ];
+    const [size, unit] = units.find(([n]) => s >= n) ?? [1, "s"];
+    return `${Math.floor(s / size)}${unit}`;
+  }
+
+  export const ago = (now: number, ms: number | null): string =>
+    ms === null ? "never" : `${span(now - ms)} ago`;
 
   // A stretch of a line and how it is painted. Only prose (titles, snippets)
   // wraps between its words; a fact like a date or a count stays whole.

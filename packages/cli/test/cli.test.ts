@@ -58,6 +58,13 @@ const tests: Test[] = [
     argv: ["ctl", "status"],
     expect: { threads: [], messages: [] },
   },
+  { name: "source", before: [sync], argv: ["ctl", "source"], expect: held },
+  {
+    name: "source before any sync",
+    argv: ["ctl", "source"],
+    expect: { threads: [], messages: [] },
+  },
+  { name: "index", before: [sync], argv: ["ctl", "index"], expect: held },
   {
     name: "replay",
     before: [sync],

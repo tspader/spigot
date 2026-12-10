@@ -1,63 +1,74 @@
 import fs from "fs";
 import type { Command } from "@spader/zargs";
-import { Keep } from "@spigot/core/keep";
-import { Provider } from "@spigot/core/provider";
-import type { Run } from "@spigot/core/run";
 import { Store } from "@spigot/core/store";
-import { Config } from "../config";
+import { Render } from "../render";
 import { Shared } from "../shared";
+import { Daemon } from "./daemon";
+import { Sources } from "./source";
 
 export namespace Status {
-  type Held = { threads: number; messages: number };
-
-  const none: Held = { threads: 0, messages: 0 };
-
-  function held(source: Run.Source): Held {
-    if (!fs.existsSync(source.index)) return none;
-    const db = Store.read(source.index);
-    const known = Store.sources(db).some((s) => s.name === source.name);
-    const at = known ? Store.find(db, source.name) : null;
-    const counts =
-      at === null
-        ? none
-        : {
-            threads: Store.count(at, "threads"),
-            messages: Store.count(at, "messages"),
-          };
-    db.close();
-    return counts;
+  // A signal of 0 only asks whether the process is there; one that is not
+  // ours to signal is there all the same.
+  function alive(pid: number): boolean {
+    const sent = Shared.attempt(() => process.kill(pid, 0));
+    return sent.ok || (sent.error as { code?: string }).code === "EPERM";
   }
 
-  function unreadable(source: Run.Source): number {
-    if (!fs.existsSync(source.file)) return 0;
-    const db = Provider.read(source.file);
-    const bad = Keep.bad(db).length;
-    db.close();
-    return bad;
+  function daemon(dir: string, now: number): string {
+    const file = Daemon.mark(dir);
+    if (!fs.existsSync(file)) return "not running";
+    const read = Shared.attempt(() =>
+      Daemon.Mark.parse(JSON.parse(fs.readFileSync(file, "utf8"))),
+    );
+    if (!read.ok) return `not running (${file} is unreadable)`;
+    const m = read.value;
+    return alive(m.pid)
+      ? `running · pid ${m.pid} · up ${Render.span(now - m.started)}`
+      : `not running (pid ${m.pid} is gone)`;
   }
-
-  function one(source: Run.Source): string[][] {
-    const counts = held(source);
-    return [
-      [source.name, source.provider.name],
-      ["  threads", Shared.count(counts.threads)],
-      ["  messages", Shared.count(counts.messages)],
-      ["  unreadable", Shared.count(unreadable(source))],
-    ];
-  }
-
-  const sized = (file: string): string[] => [
-    "index",
-    `${file} (${fs.existsSync(file) ? Shared.size(fs.statSync(file).size) : "not created"})`,
-  ];
 
   export const command = (d: Shared.Deps): Command => ({
-    description: "Show each index file's size and what each source holds",
+    description:
+      "Show whether the daemon is running, and which sources are failing or have never caught up",
     handler: () =>
       Shared.guard(async () => {
+        const now = d.clock.now();
+        const sources = Object.values(d.config.sources).map((s) => ({
+          name: s.name,
+          sync: Sources.held(s).sync,
+        }));
+        const failing = sources.filter((s) => Store.failing(s.sync));
+        const never = sources.filter((s) => s.sync.synced === null);
+        const last = sources
+          .filter((s) => s.sync.synced !== null)
+          .toSorted((a, b) => b.sync.synced! - a.sync.synced!)[0];
         Shared.fields([
-          ...Config.indexes(d.config).map(sized),
-          ...Object.values(d.config.sources).flatMap(one),
+          ["daemon", daemon(d.config.dir, now)],
+          [
+            "sources",
+            [
+              Shared.count(sources.length),
+              ...(failing.length === 0 ? [] : [`${failing.length} failing`]),
+              ...(never.length === 0
+                ? []
+                : [`${never.length} never caught up`]),
+            ].join(" · "),
+          ],
+          ...(last === undefined
+            ? []
+            : [
+                [
+                  "last sync",
+                  `${last.name} ${Render.ago(now, last.sync.synced)}`,
+                ],
+              ]),
+          ...failing.map((s) => [
+            "failing",
+            `${s.name}: ${s.sync.error} (${Render.ago(now, s.sync.failed)})`,
+          ]),
+          ...(never.length === 0
+            ? []
+            : [["never caught up", never.map((s) => s.name).join(", ")]]),
         ]);
       }),
   });
