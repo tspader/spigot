@@ -130,6 +130,12 @@ create table if not exists messages_facts (
   rank    integer,
   replies integer
 );
+create table if not exists syncs (
+  source integer primary key,
+  synced integer,
+  failed integer,
+  error  text
+);
 `;
 
   const tokenize = `tokenize = "porter unicode61 remove_diacritics 2 tokenchars '+#'"`;
@@ -307,6 +313,53 @@ insert into counts (source, threads, messages)
         .run(at.source);
     })();
   }
+
+  // When a source last caught up, and when and why a run of it last failed.
+  export type Sync = {
+    synced: number | null;
+    failed: number | null;
+    error: string | null;
+  };
+
+  export const synced = (at: Scope, time: number): void => {
+    at.db
+      .query<
+        unknown,
+        [number, number]
+      >("insert into syncs (source, synced) values (?, ?) on conflict (source) do update set synced = excluded.synced")
+      .run(at.source, time);
+  };
+
+  export const failed = (at: Scope, time: number, error: string): void => {
+    at.db
+      .query<
+        unknown,
+        [number, number, string]
+      >("insert into syncs (source, failed, error) values (?, ?, ?) on conflict (source) do update set failed = excluded.failed, error = excluded.error")
+      .run(at.source, time, error);
+  };
+
+  const never: Sync = { synced: null, failed: null, error: null };
+
+  // An index opened only to read may predate the table.
+  export function sync(at: Scope): Sync {
+    const kept = at.db
+      .query("select 1 from sqlite_master where name = 'syncs'")
+      .get();
+    if (kept === null) return never;
+    return (
+      at.db
+        .query<
+          Sync,
+          [number]
+        >("select synced, failed, error from syncs where source = ?")
+        .get(at.source) ?? never
+    );
+  }
+
+  // A run that failed since the source last caught up.
+  export const failing = (s: Sync): boolean =>
+    s.failed !== null && (s.synced === null || s.failed > s.synced);
 
   export const count = (at: Scope, table: "threads" | "messages"): number =>
     at.db

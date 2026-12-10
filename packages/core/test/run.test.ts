@@ -270,6 +270,64 @@ Testing.each("Run.once", onces, async (it) => {
   expect({ ...got, ...held(here), hits: fake.hits }).toEqual(it.expect);
 });
 
+type Note = {
+  name: string;
+  runs: { stop?: number; fault?: Fault }[];
+  expect: Store.Sync & { failing: boolean };
+};
+
+const notes: Note[] = [
+  {
+    name: "a run that catches up notes when",
+    runs: [{}],
+    expect: {
+      synced: Testing.epoch,
+      failed: null,
+      error: null,
+      failing: false,
+    },
+  },
+  {
+    name: "a run that fails notes when and why, and is failing",
+    runs: [{ fault: "throw" }],
+    expect: { synced: null, failed: Testing.epoch, error: "F", failing: true },
+  },
+  {
+    name: "a stopped run notes nothing",
+    runs: [{ stop: 1 }],
+    expect: { synced: null, failed: null, error: null, failing: false },
+  },
+  {
+    name: "a run that catches up after a failure is no longer failing",
+    runs: [{ fault: "throw" }, {}],
+    expect: {
+      synced: Testing.epoch + 1,
+      failed: Testing.epoch,
+      error: "F",
+      failing: false,
+    },
+  },
+];
+
+Testing.each("Run.once notes", notes, async (it) => {
+  const here = fresh(it.name);
+  const fake = serve();
+  fake.pages.a = [p0, p1];
+  const at = { now: Testing.epoch };
+  for (const run of it.runs) {
+    const a = source(here, pager({ fault: run.fault }), fake.url);
+    const { d, on } = stopping(run.stop);
+    const clock = { ...d.clock, now: () => at.now };
+    await Run.once(a, { ...d, clock }, on).catch(() => undefined);
+    at.now += 1;
+  }
+  fake.stop();
+  const db = Store.read(path.join(here, "index.sqlite"));
+  const sync = Store.sync(Store.find(db, "a"));
+  db.close();
+  expect({ ...sync, failing: Store.failing(sync) }).toEqual(it.expect);
+});
+
 type Replay = {
   name: string;
   pages: Store.Batch[];

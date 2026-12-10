@@ -73,12 +73,29 @@ export namespace Run {
       });
   }
 
+  const reason = (error: unknown) =>
+    error instanceof Error ? error.message : String(error);
+
+  // A run that catches up notes when; one that fails notes when and why.
   export const once = (
     source: Source,
     d: Deps,
     on: Events = {},
   ): Promise<Summary> =>
-    drive(source, d, on, (ctx) => source.provider.run(ctx));
+    drive(source, d, on, (ctx, at) =>
+      Promise.resolve()
+        .then(() => source.provider.run(ctx))
+        .then(
+          () => {
+            if (!d.signal.aborted) Store.synced(at, d.clock.now());
+          },
+          (error: unknown) => {
+            if (!Fail.is(error, "stopped"))
+              Store.failed(at, d.clock.now(), reason(error));
+            throw error;
+          },
+        ),
+    );
 
   // Rederives a source's rows from what its provider kept, fetching nothing.
   export function replay(
