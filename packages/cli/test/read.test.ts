@@ -289,20 +289,20 @@ ${read.thread}`,
     expect: {
       out: `7 messages in 3 threads · showing 6 in 3 threads · newest first
 
-2026-01-10  S  A topic  3 messages  'z:304/B C'
+S  A topic  'z:304/B C'
   ▌ 2026-01-11  V  z:31
     A chat
   ▌ 2026-01-10  V  z:32
     A first
 
 
-2026-01-03  Other  1 message  g:2
+Other  g:2
   ▌ 2026-01-09  U  g:21
     https://github.com/o/r/issues/2#issuecomment-21
     A elsewhere
 
 
-2026-01-02  A crash  5 messages  g:1
+A crash  g:1
   ▌ 2026-01-08  U  g:15
     https://github.com/o/r/issues/1#issuecomment-15
     A fourth
@@ -312,7 +312,7 @@ ${read.thread}`,
   ▌ 2026-01-05  U  g:12
     https://github.com/o/r/issues/1#issuecomment-12
     A twice
-  [+1 more: spigot search A --thread g:1 --sort new]
+  [...1 more]
 
 ${read.message}`,
     },
@@ -323,13 +323,13 @@ ${read.message}`,
     expect: {
       out: `6 messages in 2 threads · showing 4 in 2 threads · newest first · in g · bots included
 
-2026-01-03  Other  1 message  g:2
+Other  g:2
   ▌ 2026-01-09  U  g:21
     https://github.com/o/r/issues/2#issuecomment-21
     A elsewhere
 
 
-2026-01-02  A crash  5 messages  g:1
+A crash  g:1
   ▌ 2026-01-08  U  g:15
     https://github.com/o/r/issues/1#issuecomment-15
     A fourth
@@ -339,7 +339,7 @@ ${read.message}`,
   ▌ 2026-01-06  U  g:13
     https://github.com/o/r/issues/1#issuecomment-13
     A thrice
-  [+2 more: spigot search A --thread g:1 --sort new --bots]
+  [...2 more]
 
 ${read.message}`,
     },
@@ -350,14 +350,14 @@ ${read.message}`,
     expect: {
       out: `4 messages in 1 thread · showing 2 in 1 thread · newest first
 
-2026-01-02  A crash  5 messages  g:1
+A crash  g:1
   ▌ 2026-01-08  U  g:15
     https://github.com/o/r/issues/1#issuecomment-15
     A fourth
   ▌ 2026-01-06  U  g:13
     https://github.com/o/r/issues/1#issuecomment-13
     A thrice
-  [+2 more: raise -n]
+  [...2 more]
 
 ${read.message}`,
     },
@@ -368,7 +368,7 @@ ${read.message}`,
     expect: {
       out: `2 messages in 1 thread · showing 2 in 1 thread · newest first
 
-2026-01-10  S  A topic  3 messages  'z:304/B C'
+S  A topic  'z:304/B C'
   ▌ 2026-01-11  V  z:31
     A chat
   ▌ 2026-01-10  V  z:32
@@ -394,13 +394,13 @@ ${read.message}`,
 
 5 messages in 2 threads · showing 4 in 2 threads · newest first · in g
 
-2026-01-03  Other  1 message  g:2
+Other  g:2
   ▌ 2026-01-09  U  g:21
     https://github.com/o/r/issues/2#issuecomment-21
     A elsewhere
 
 
-2026-01-02  A crash  5 messages  g:1
+A crash  g:1
   ▌ 2026-01-08  U  g:15
     https://github.com/o/r/issues/1#issuecomment-15
     A fourth
@@ -410,7 +410,7 @@ ${read.message}`,
   ▌ 2026-01-05  U  g:12
     https://github.com/o/r/issues/1#issuecomment-12
     A twice
-  [+1 more: spigot search A --thread g:1 --sort new]
+  [...1 more]
 
 ${read.thread}
 ${read.message}`,
@@ -613,7 +613,7 @@ ${read.thread}`,
     expect: {
       out: `2 messages in 1 thread · showing 2 in 1 thread · most replies first · in s
 
-2026-01-02  Scored  12 points  6 messages  s:1
+Scored  12 points  s:1
   ▌ 2026-01-08  W  s:16
     A under deleted
   ▌ 2026-01-06  W  s:14
@@ -639,12 +639,12 @@ ${read.message}`,
     expect: {
       out: `4 messages in 1 thread · showing 2 in 1 thread · newest first · in s · hidden and deleted included
 
-2026-01-02  Scored  12 points  6 messages  s:1
+Scored  12 points  s:1
   ▌ 2026-01-08  W  s:16
     A under deleted
   ▌ 2026-01-07  W  1 reply  [deleted]  s:15
     A deleted reply
-  [+2 more: spigot search 'hidden OR deleted' --thread s:1 --sort new --hidden]
+  [...2 more]
 
 ${read.message}`,
     },

@@ -464,20 +464,29 @@ export namespace Render {
     ...(o.hidden ? ["hidden and deleted included"] : []),
   ];
 
-  // On a terminal a thread's title leads to its page.
-  function headline(h: Search.Head, link: Link, ink: Ink): string {
+  // On a terminal a thread's title leads to its page. A thread found alone
+  // says when it began and how many messages it holds; above its hits, those
+  // say more.
+  function headline(
+    h: Search.Head,
+    link: Link,
+    ink: Ink,
+    alone: boolean,
+  ): string {
     return lay(
       ink.term,
       0,
       fields([
-        seg(day(h.time), ink.dim),
+        ...(alone ? [seg(day(h.time), ink.dim)] : []),
         ...some(h.container).map((c) => seg(c, ink.place)),
         prose(
           h.title ?? "[untitled]",
           ink.link(link(h.source, { thread: h.id }) ?? h.link),
         ),
         ...points(h).map((p) => seg(p, ink.dim)),
-        seg(count(h.replies, "message", "messages"), ink.dim),
+        ...(alone
+          ? [seg(count(h.replies, "message", "messages"), ink.dim)]
+          : []),
         ...marks(h).map((m) => seg(m, ink.dim)),
         seg(ref(h.source, h.id), ink.dim),
       ]),
@@ -529,7 +538,7 @@ export namespace Render {
       ink.dim(summary),
       ...spaced(
         r.rows.map((h) => [
-          headline(h, link, ink),
+          headline(h, link, ink, true),
           ...pages(h, link, ink),
           ...(h.snippet === null ? [] : quote(h.snippet, 2, ink)),
         ]),
@@ -543,34 +552,15 @@ export namespace Render {
     new: "newest first",
   };
 
-  function more(g: Search.Group, o: Search.MessageOptions, ink: Ink): string[] {
+  function more(g: Search.Group, ink: Ink): string[] {
     const rest = g.total - g.hits.length;
-    if (rest <= 0) return [];
-    if (o.in !== undefined || g.thread === null)
-      return [`  ${ink.dim(`[+${rest} more: raise -n]`)}`];
-    const args = [
-      "spigot search",
-      shell(o.query),
-      "--thread",
-      ref(g.source, g.thread),
-      ...(o.since === undefined ? [] : ["-s", day(o.since)]),
-      ...(o.until === undefined ? [] : ["-u", day(o.until)]),
-      ...(o.sort === "top" ? [] : ["--sort", o.sort]),
-      ...(o.bots ? ["--bots"] : []),
-      ...(o.hidden ? ["--hidden"] : []),
-    ];
-    return [`  ${ink.dim(`[+${rest} more: ${args.join(" ")}]`)}`];
+    return rest <= 0 ? [] : [`  ${ink.dim(`[...${rest} more]`)}`];
   }
 
-  function group(
-    g: Search.Group,
-    o: Search.MessageOptions,
-    link: Link,
-    ink: Ink,
-  ): string[] {
+  function group(g: Search.Group, link: Link, ink: Ink): string[] {
     const head =
       g.head !== null
-        ? [headline(g.head, link, ink)]
+        ? [headline(g.head, link, ink, false)]
         : [
             lay(
               ink.term,
@@ -608,7 +598,7 @@ export namespace Render {
         ...rest,
       ];
     });
-    return [...head, ...hits, ...more(g, o, ink)];
+    return [...head, ...hits, ...more(g, ink)];
   }
 
   function messages(
@@ -627,7 +617,7 @@ export namespace Render {
     ].join(" · ");
     return [
       ink.dim(summary),
-      ...spaced(r.groups.map((g) => group(g, o, link, ink))),
+      ...spaced(r.groups.map((g) => group(g, link, ink))),
     ];
   }
 
