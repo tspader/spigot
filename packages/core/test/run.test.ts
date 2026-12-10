@@ -278,10 +278,12 @@ type Note = {
 
 const notes: Note[] = [
   {
-    name: "a run that catches up notes when",
+    name: "a run that catches up notes when and what it wrote",
     runs: [{}],
     expect: {
       synced: Testing.epoch,
+      threads: 3,
+      messages: 2,
       failed: null,
       error: null,
       failing: false,
@@ -290,18 +292,34 @@ const notes: Note[] = [
   {
     name: "a run that fails notes when and why, and is failing",
     runs: [{ fault: "throw" }],
-    expect: { synced: null, failed: Testing.epoch, error: "F", failing: true },
+    expect: {
+      synced: null,
+      threads: null,
+      messages: null,
+      failed: Testing.epoch,
+      error: "F",
+      failing: true,
+    },
   },
   {
     name: "a stopped run notes nothing",
     runs: [{ stop: 1 }],
-    expect: { synced: null, failed: null, error: null, failing: false },
+    expect: {
+      synced: null,
+      threads: null,
+      messages: null,
+      failed: null,
+      error: null,
+      failing: false,
+    },
   },
   {
     name: "a run that catches up after a failure is no longer failing",
     runs: [{ fault: "throw" }, {}],
     expect: {
       synced: Testing.epoch + 1,
+      threads: 0,
+      messages: 0,
       failed: Testing.epoch,
       error: "F",
       failing: false,

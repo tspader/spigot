@@ -1,7 +1,5 @@
 import fs from "fs";
 import type { Command } from "@spader/zargs";
-import { Keep } from "@spigot/core/keep";
-import { Provider } from "@spigot/core/provider";
 import type { Run } from "@spigot/core/run";
 import { Store } from "@spigot/core/store";
 import { Render } from "../render";
@@ -10,11 +8,7 @@ import { Shared } from "../shared";
 export namespace Sources {
   export type Held = { threads: number; messages: number; sync: Store.Sync };
 
-  const none: Held = {
-    threads: 0,
-    messages: 0,
-    sync: { synced: null, failed: null, error: null },
-  };
+  const none: Held = { threads: 0, messages: 0, sync: Store.never };
 
   export function held(source: Run.Source): Held {
     if (!fs.existsSync(source.index)) return none;
@@ -33,17 +27,15 @@ export namespace Sources {
     return got;
   }
 
-  function unreadable(source: Run.Source): number {
-    if (!fs.existsSync(source.file)) return 0;
-    const db = Provider.read(source.file);
-    const bad = Keep.bad(db).length;
-    db.close();
-    return bad;
-  }
+  // The threads and messages written by the sync that last caught up.
+  const latest = (s: Store.Sync): string =>
+    s.synced === null
+      ? "-"
+      : Shared.count((s.threads ?? 0) + (s.messages ?? 0));
 
   export const command = (d: Shared.Deps): Command => ({
     description:
-      "Show each source's kind, what it holds, and when it last caught up",
+      "Show each source's kind, what it holds, and when it last caught up and what that sync took in",
     handler: () =>
       Shared.guard(async () => {
         const sources = Object.values(d.config.sources);
@@ -54,14 +46,14 @@ export namespace Sources {
         Shared.print(
           Render.table(
             d.term,
-            ["source", "kind", "threads", "messages", "unreadable", "synced"],
+            ["source", "kind", "threads", "messages", "synced", "new"],
             [
               rows.map((r) => r.s.name),
               rows.map((r) => r.s.provider.name),
               rows.map((r) => Shared.count(r.held.threads)),
               rows.map((r) => Shared.count(r.held.messages)),
-              rows.map((r) => Shared.count(unreadable(r.s))),
               rows.map((r) => Render.ago(now, r.held.sync.synced)),
+              rows.map((r) => latest(r.held.sync)),
             ],
             {
               format: [

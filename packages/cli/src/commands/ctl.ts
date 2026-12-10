@@ -8,7 +8,7 @@ import { Sync } from "./sync";
 
 export namespace Ctl {
   export const command = (d: Shared.Deps): Command => ({
-    description: "Sync, inspect, and replay the archives",
+    description: "Manage this spigot installation",
     commands: {
       sync: Sync.command(d),
       status: Status.command(d),

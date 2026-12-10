@@ -76,7 +76,7 @@ export namespace Search {
     raw === undefined ? undefined : Core.since(raw, d.clock.now());
 
   export const command = (d: Shared.Deps): Command => ({
-    description: `Search threads (issues, topics, stories) by title, text, and link, and messages grouped by thread, at most ${Core.defaults.per} per thread unless --thread; both unless --threads or --messages`,
+    description: `Full text search across sources`,
     positionals: {
       query: {
         type: "string",
@@ -99,11 +99,11 @@ export namespace Search {
       in: {
         type: "string",
         description:
-          "only these sources, comma separated; they must share an index file",
+          "a comma separated list of sources",
       },
       thread: {
         type: "string",
-        description: "only messages in this thread, as <source>:<id>",
+        description: "source:id of thread to restrict search to",
       },
       limit: {
         alias: "n",
@@ -114,13 +114,13 @@ export namespace Search {
         alias: "s",
         type: "string",
         description:
-          "only threads started and messages written since a date (2024-06-01) or a span back from now (30d, 6m, 2y)",
+          "a date (2024-06-09) or span (30d, 6m, 2y) before which results are not searched",
       },
       until: {
         alias: "u",
         type: "string",
         description:
-          "only threads started and messages written before a date or a span back from now, so -s 2023 -u 2024 is the year 2023",
+          "a date (2024-06-09) or span (30d, 6m, 2y) after which results are not searched",
       },
       min: {
         type: "number",
@@ -130,7 +130,7 @@ export namespace Search {
       sort: {
         type: "string",
         description:
-          "top (a thread's score, or its messages where its source keeps no score; a message's direct replies), rank (best match), or new (newest)",
+          "top (score or message count), rank (best match), or new (newest)",
         default: "top",
       },
       bots: {

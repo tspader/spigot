@@ -1,5 +1,5 @@
 import { afterAll, expect } from "bun:test";
-import type { Database } from "bun:sqlite";
+import { Database } from "bun:sqlite";
 import fs from "fs";
 import path from "path";
 import { Fail } from "../src/fail";
@@ -782,4 +782,54 @@ Testing.each("Store.enroll", enrolls, (it) => {
   expect(it.names.map((name) => Store.enroll(db, name).source)).toEqual(
     it.expect,
   );
+});
+
+type Widen = {
+  name: string;
+  then: (at: Store.Scope) => void;
+  expect: { read: Store.Sync; open: Store.Sync };
+};
+
+const old = `
+create table sources (id integer primary key, name text not null unique);
+create table syncs (source integer primary key, synced integer, failed integer, error text);
+insert into sources (id, name) values (1, 'a');
+insert into syncs (source, synced) values (1, 5);`;
+
+const widens: Widen[] = [
+  {
+    name: "a syncs table made before its counts reads them as unknown",
+    then: () => {},
+    expect: {
+      read: { ...Store.never, synced: 5 },
+      open: { ...Store.never, synced: 5 },
+    },
+  },
+  {
+    name: "a syncs table made before its counts gains them when opened",
+    then: (at) => Store.synced(at, 6, { threads: 1, messages: 2 }),
+    expect: {
+      read: { ...Store.never, synced: 5 },
+      open: { ...Store.never, synced: 6, threads: 1, messages: 2 },
+    },
+  },
+];
+
+Testing.each("Store.sync widens", widens, (it) => {
+  const here = path.join(dir, it.name.replaceAll(" ", "-"));
+  fs.rmSync(here, { recursive: true, force: true });
+  fs.mkdirSync(here, { recursive: true });
+  const file = path.join(here, "index.sqlite");
+  const made = new Database(file, { create: true });
+  made.exec(old);
+  made.close();
+  const read = Store.read(file);
+  const before = Store.sync(Store.find(read, "a"));
+  read.close();
+  const db = Store.open(file);
+  const at = Store.find(db, "a");
+  it.then(at);
+  const after = Store.sync(at);
+  db.close();
+  expect({ read: before, open: after }).toEqual(it.expect);
 });

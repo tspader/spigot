@@ -131,12 +131,33 @@ create table if not exists messages_facts (
   replies integer
 );
 create table if not exists syncs (
-  source integer primary key,
-  synced integer,
-  failed integer,
-  error  text
+  source   integer primary key,
+  synced   integer,
+  threads  integer,
+  messages integer,
+  failed   integer,
+  error    text
 );
 `;
+
+  // Columns a table gained after it was first made, added to one made before.
+  const gained = [
+    { table: "syncs", column: "threads", type: "integer" },
+    { table: "syncs", column: "messages", type: "integer" },
+  ];
+
+  function widen(db: Database): void {
+    for (const g of gained) {
+      const has = db
+        .query<
+          unknown,
+          [string]
+        >(`select 1 from pragma_table_info('${g.table}') where name = ?`)
+        .get(g.column);
+      if (has === null)
+        db.exec(`alter table ${g.table} add column ${g.column} ${g.type}`);
+    }
+  }
 
   const tokenize = `tokenize = "porter unicode61 remove_diacritics 2 tokenchars '+#'"`;
 
@@ -177,6 +198,7 @@ insert into counts (source, threads, messages)
     const db = new Database(file, { readwrite: true, create, strict: true });
     db.exec(pragmas);
     db.exec(schema);
+    widen(db);
     db.exec(tally);
     return db;
   }
@@ -314,20 +336,23 @@ insert into counts (source, threads, messages)
     })();
   }
 
-  // When a source last caught up, and when and why a run of it last failed.
+  // When a source last caught up and what that run wrote, and when and why
+  // a run of it last failed.
   export type Sync = {
     synced: number | null;
+    threads: number | null;
+    messages: number | null;
     failed: number | null;
     error: string | null;
   };
 
-  export const synced = (at: Scope, time: number): void => {
+  export const synced = (at: Scope, time: number, wrote: Written): void => {
     at.db
       .query<
         unknown,
-        [number, number]
-      >("insert into syncs (source, synced) values (?, ?) on conflict (source) do update set synced = excluded.synced")
-      .run(at.source, time);
+        [number, number, number, number]
+      >("insert into syncs (source, synced, threads, messages) values (?, ?, ?, ?) on conflict (source) do update set synced = excluded.synced, threads = excluded.threads, messages = excluded.messages")
+      .run(at.source, time, wrote.threads, wrote.messages);
   };
 
   export const failed = (at: Scope, time: number, error: string): void => {
@@ -339,22 +364,26 @@ insert into counts (source, threads, messages)
       .run(at.source, time, error);
   };
 
-  const never: Sync = { synced: null, failed: null, error: null };
+  export const never: Sync = {
+    synced: null,
+    threads: null,
+    messages: null,
+    failed: null,
+    error: null,
+  };
 
-  // An index opened only to read may predate the table.
+  // An index opened only to read may predate the table, or its later columns.
   export function sync(at: Scope): Sync {
     const kept = at.db
       .query("select 1 from sqlite_master where name = 'syncs'")
       .get();
     if (kept === null) return never;
-    return (
-      at.db
-        .query<
-          Sync,
-          [number]
-        >("select synced, failed, error from syncs where source = ?")
-        .get(at.source) ?? never
-    );
+    const row = at.db
+      .query<Partial<Sync>, [number]>("select * from syncs where source = ?")
+      .get(at.source);
+    return Object.fromEntries(
+      Object.keys(never).map((k) => [k, row?.[k as keyof Sync] ?? null]),
+    ) as Sync;
   }
 
   // A run that failed since the source last caught up.

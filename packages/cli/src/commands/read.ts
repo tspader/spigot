@@ -88,14 +88,14 @@ export namespace Read {
   export const thread = (d: Shared.Deps): Command =>
     command(
       d,
-      "Show a thread and its messages as plain text, replies under what they answer, in their source's order where it has one, else oldest first",
+      "Read a single thread",
       (id) => ({ thread: id }),
     );
 
   export const message = (d: Shared.Deps): Command =>
     command(
       d,
-      "Show a message under its thread and the messages it answers, then its replies, or in a flat thread the messages after it",
+      "Read a single message",
       (id) => ({ message: id }),
     );
 }

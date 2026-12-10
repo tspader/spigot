@@ -76,18 +76,27 @@ export namespace Run {
   const reason = (error: unknown) =>
     error instanceof Error ? error.message : String(error);
 
-  // A run that catches up notes when; one that fails notes when and why.
-  export const once = (
+  // A run that catches up notes when and what it wrote; one that fails notes
+  // when and why.
+  export function once(
     source: Source,
     d: Deps,
     on: Events = {},
-  ): Promise<Summary> =>
-    drive(source, d, on, (ctx, at) =>
+  ): Promise<Summary> {
+    const wrote: Store.Written = { threads: 0, messages: 0 };
+    const tally: Events = {
+      emit: (written) => {
+        wrote.threads += written.threads;
+        wrote.messages += written.messages;
+        on.emit?.(written);
+      },
+    };
+    return drive(source, d, tally, (ctx, at) =>
       Promise.resolve()
         .then(() => source.provider.run(ctx))
         .then(
           () => {
-            if (!d.signal.aborted) Store.synced(at, d.clock.now());
+            if (!d.signal.aborted) Store.synced(at, d.clock.now(), wrote);
           },
           (error: unknown) => {
             if (!Fail.is(error, "stopped"))
@@ -96,6 +105,7 @@ export namespace Run {
           },
         ),
     );
+  }
 
   // Rederives a source's rows from what its provider kept, fetching nothing.
   export function replay(

@@ -8,7 +8,7 @@ export namespace Cli {
   export const def = (d: Shared.Deps): Def => ({
     name: "spigot",
     description:
-      "A local archive of threaded messages (GitHub issues, Zulip, iMessage, Hacker News, Google Groups) in a SQLite full-text index, searched and read as plain text",
+      "An archive tool for ordered, threaded text. Save, index, and search.",
     version: "0.0.1",
     commands: {
       search: Search.command(d),
