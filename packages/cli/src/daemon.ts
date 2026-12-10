@@ -1,5 +1,7 @@
 #!/usr/bin/env bun
+import fs from "fs";
 import os from "os";
+import path from "path";
 import { build, defaultTheme, type Theme } from "@spader/zargs";
 import { Clock } from "@spigot/core/clock";
 import { Http } from "@spigot/core/http";
@@ -14,6 +16,25 @@ const log: Daemon.Log = {
   error: (line) => console.error(line),
 };
 
+// Editors save in more than one write, or rename a new file over the old,
+// so the directory is watched and a change waits for its writes to settle.
+const watch =
+  (file: string) =>
+  (change: () => void): (() => void) => {
+    const dir = path.dirname(file);
+    if (!fs.existsSync(dir)) return () => {};
+    const state: { timer?: ReturnType<typeof setTimeout> } = {};
+    const watcher = fs.watch(dir, (_, name) => {
+      if (name !== path.basename(file)) return;
+      clearTimeout(state.timer);
+      state.timer = setTimeout(change, 250);
+    });
+    return () => {
+      clearTimeout(state.timer);
+      watcher.close();
+    };
+  };
+
 async function main() {
   if (process.env.NO_COLOR !== undefined || !process.stdout.isTTY)
     for (const key of Object.keys(defaultTheme) as (keyof Theme)[])
@@ -26,8 +47,11 @@ async function main() {
       log.info(`${signal}, finishing current runs`);
       shutdown.abort();
     });
+  const home = os.homedir();
   const d: Daemon.Deps = {
-    config: Config.init(os.homedir()),
+    config: Config.init(home),
+    load: () => Config.init(home),
+    watch: watch(Config.file(home)),
     clock,
     run: {
       http: Http.defaults,

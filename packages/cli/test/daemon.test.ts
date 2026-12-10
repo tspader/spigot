@@ -16,10 +16,14 @@ import { Testing } from "./testing";
 
 type Source = { token?: string; interval?: number; broken?: true };
 
+type Sources = Record<string, Source>;
+
 type Test = {
   name: string;
   argv: string[];
-  sources: Record<string, Source>;
+  sources: Sources;
+  // The config saved while the daemon waits, or one that does not parse.
+  reload?: Sources | "bad";
   stop?: "mid-run";
   expect: {
     log: string[];
@@ -158,6 +162,73 @@ const tests: Test[] = [
     },
   },
   {
+    name: "a source added to the config starts syncing",
+    argv: [],
+    sources: { g: {} },
+    reload: { g: {}, h: {} },
+    expect: {
+      log: [
+        "syncing g every 900s (dir: <dir>)",
+        synced("g", 2, 1),
+        "config reloaded: syncing h every 900s",
+        synced("h", 2, 1),
+      ],
+      waits: [0, 0, 900_000, 900_000],
+      gates: 1,
+      threads: { g: held, h: held },
+    },
+  },
+  {
+    name: "a source dropped from the config stops",
+    argv: [],
+    sources: { g: {}, h: {} },
+    reload: { g: {} },
+    expect: {
+      log: [
+        "syncing g every 900s, h every 900s (dir: <dir>)",
+        synced("g", 2, 1),
+        synced("h", 2, 1),
+        "config reloaded: dropped h",
+      ],
+      waits: [0, 2000, 900_000, 900_000],
+      gates: 1,
+      threads: { g: held, h: held },
+    },
+  },
+  {
+    name: "a source whose entry changed starts again",
+    argv: [],
+    sources: { g: {} },
+    reload: { g: { interval: 60 } },
+    expect: {
+      log: [
+        "syncing g every 900s (dir: <dir>)",
+        synced("g", 2, 1),
+        "config reloaded: syncing g every 60s",
+        synced("g", 0, 0),
+      ],
+      waits: [0, 0, 60_000, 900_000],
+      gates: 1,
+      threads: { g: held },
+    },
+  },
+  {
+    name: "a config that does not parse is logged and changes nothing",
+    argv: [],
+    sources: { g: {} },
+    reload: "bad",
+    expect: {
+      log: [
+        "syncing g every 900s (dir: <dir>)",
+        synced("g", 2, 1),
+        "error config not reloaded: bad",
+      ],
+      waits: [0, 900_000],
+      gates: 1,
+      threads: { g: held },
+    },
+  },
+  {
     name: "no sources",
     argv: [],
     sources: {},
@@ -170,26 +241,44 @@ const tests: Test[] = [
   },
 ];
 
-// Fires the first runs at once and holds every later timer, settling `full`
-// once each source has scheduled its next run.
-function timers(n: number) {
+// Fires the first runs, which wait at most a stagger, at once, and holds
+// every later wait, an interval of a minute or more. `held(n)` settles once
+// n waits have been held.
+function timers() {
   const waits: number[] = [];
-  const state = { live: 0 };
-  const full = Promise.withResolvers<void>();
+  const state = { live: 0, held: 0 };
+  const wanted: { n: number; resolve: () => void }[] = [];
+  const settle = () => {
+    for (const w of wanted.filter((w) => state.held >= w.n)) w.resolve();
+  };
   const set: Schedule.Timers["set"] = (ms, fn) => {
     waits.push(ms);
-    if (waits.length <= n) {
+    if (ms < 60_000) {
       const timer = setTimeout(fn, 0);
       return () => clearTimeout(timer);
     }
     state.live += 1;
-    if (waits.length === 2 * n) full.resolve();
+    state.held += 1;
+    settle();
     return () => {
       state.live -= 1;
     };
   };
-  return { timers: { set }, waits, full: full.promise, live: () => state.live };
+  const held = (n: number) =>
+    new Promise<void>((resolve) => {
+      wanted.push({ n, resolve });
+      settle();
+    });
+  return { timers: { set }, waits, held, live: () => state.live };
 }
+
+// The sources a reload starts: those it adds and those whose entry changed.
+const started = (before: Sources, after: Sources | "bad" | undefined) =>
+  after === undefined || after === "bad"
+    ? 0
+    : Object.entries(after).filter(
+        ([name, s]) => JSON.stringify(before[name]) !== JSON.stringify(s),
+      ).length;
 
 Testing.each("spigot-daemon", tests, async (it) => {
   const dir = path.join(root, it.name.replaceAll(" ", "-"));
@@ -211,14 +300,21 @@ Testing.each("spigot-daemon", tests, async (it) => {
     http: { ...Core.http, timeout: 10_000 },
     clock,
   };
-  const names = Object.keys(it.sources);
-  const t = timers(names.length);
+  const names = [
+    ...new Set([
+      ...Object.keys(it.sources),
+      ...(it.reload === undefined || it.reload === "bad"
+        ? []
+        : Object.keys(it.reload)),
+    ]),
+  ];
+  const t = timers();
   const lines: string[] = [];
-  const config: Config = {
+  const configure = (sources: Sources): Config => ({
     dir,
     daemon: { interval: 900 },
     sources: Object.fromEntries(
-      Object.entries(it.sources).map(([name, s]) => [
+      Object.entries(sources).map(([name, s]) => [
         name,
         {
           name,
@@ -234,9 +330,20 @@ Testing.each("spigot-daemon", tests, async (it) => {
         },
       ]),
     ),
-  };
+  });
+  const watched = { change: () => {} };
   const d: Daemon.Deps = {
-    config,
+    config: configure(it.sources),
+    load: () => {
+      if (it.reload === "bad") throw new Error("bad");
+      return configure(it.reload ?? it.sources);
+    },
+    watch: (change) => {
+      watched.change = change;
+      return () => {
+        watched.change = () => {};
+      };
+    },
     clock,
     run,
     timers: t.timers,
@@ -246,9 +353,17 @@ Testing.each("spigot-daemon", tests, async (it) => {
     },
   };
   const done = build(Daemon.def(d)).parseAsync(it.argv);
-  await Promise.race([done, t.full]);
+  const first = Object.keys(it.sources).length;
+  await Promise.race([done, t.held(first)]);
+  if (it.argv.length === 0 && it.stop === undefined)
+    expect(fs.existsSync(Daemon.mark(dir))).toBe(true);
+  if (it.reload !== undefined) {
+    watched.change();
+    await Promise.race([done, t.held(first + started(it.sources, it.reload))]);
+  }
   halt.abort();
   await done;
+  expect(fs.existsSync(Daemon.mark(dir))).toBe(false);
   fake.stop();
   broken.stop(true);
   expect(process.exitCode).toBeUndefined();

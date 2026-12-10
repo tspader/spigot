@@ -82,6 +82,16 @@ export namespace Schedule {
     }
   }
 
+  // A job on its own, its first run after `first`.
+  export const one = <T>(
+    job: Job<T>,
+    d: Deps,
+    on: Events<T>,
+    first: number,
+    o: Options = defaults,
+  ): Promise<void> =>
+    cycle(job, d, on, first, (failures) => backoff(job.every, failures, o.cap));
+
   const all = <T>(
     jobs: Job<T>[],
     d: Deps,

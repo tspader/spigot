@@ -38,6 +38,18 @@ export namespace Shared {
   export const guard = (fn: () => Promise<void>): Promise<void> =>
     fn().catch(fail);
 
+  export type Attempt<T> =
+    | { ok: true; value: T }
+    | { ok: false; error: unknown };
+
+  export function attempt<T>(fn: () => T): Attempt<T> {
+    try {
+      return { ok: true, value: fn() };
+    } catch (error) {
+      return { ok: false, error };
+    }
+  }
+
   export const fields = (rows: string[][]): void =>
     cols(rows, [t.dim, (value) => value]);
 
