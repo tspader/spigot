@@ -18,7 +18,6 @@ const secs = (ms: number) => Math.floor((epoch + ms) / 1000);
 
 const stamp = (ms: number) => [secs(ms), ((epoch + ms) % 1000) * 1_000_000];
 
-// A topic and a message as Groups gives them, `at` in ms after the epoch.
 const record = (id: string, at: number, subject: string | null = "S") => [
   gid,
   id,
@@ -74,7 +73,6 @@ const post = (id: string, at: number, o: Post = {}) => [
   [gid, id, false, false, 0],
 ];
 
-// A topic last active at `at` seconds, its messages a second apart up to it.
 const topic = (id: string, at: number, ids: string[]) => ({
   record: record(id, at * 1000),
   messages: ids.map((m, i) => post(m, (at - ids.length + 1 + i) * 1000)),
@@ -344,8 +342,6 @@ const sizes = { page: 2, messages: 2, chunk: 10 };
 
 const config = (site: string): Groups.Config => ({ group: "g", site });
 
-// Another run over the bench's index and file, as a later sync would make
-// it, stopped once it has emitted `stop` topics.
 function again(
   b: Testing.Bench<Groups.Config>,
   provider: Provider.Provider<Groups.Config>,

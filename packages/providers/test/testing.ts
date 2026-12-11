@@ -1,7 +1,6 @@
 import type { Clock } from "@spigot/core/clock";
 import type { Testing } from "@spigot/core/testing";
 
-// Servers that answer as each source does, as strictly as a test needs.
 export namespace Fake {
   type Fake = Testing.Fake;
 
@@ -20,9 +19,6 @@ export namespace Fake {
   const basic = (auth: { email: string; key: string }) =>
     `Basic ${btoa(`${auth.email}:${auth.key}`)}`;
 
-  // As strict as the server: /api/v1 wants Basic auth, and /json is for
-  // spectators, whose message queries must narrow to web-public channels.
-  // Hits read "<root> users" and "<root> messages <channels> <anchor>".
   export function zulip(state: Zulip): Fake {
     const hits: string[] = [];
     const server = Bun.serve({
@@ -187,7 +183,6 @@ export namespace Fake {
 
   export type Comment = Reply & { replies: Reply[] };
 
-  // Its key stands for the hidden time discussions are ordered by.
   export type Discussion = Node & {
     id: string;
     number: number;
@@ -199,7 +194,6 @@ export namespace Fake {
 
   type Vars = Record<string, unknown>;
 
-  // A discussion's comments and a comment's replies are paged by offset.
   function window<T>(rows: T[], first: number, after: unknown) {
     const from = after === null || after === undefined ? 0 : Number(after);
     const nodes = rows.slice(from, from + first);
@@ -223,10 +217,6 @@ export namespace Fake {
     };
   }
 
-  // Discussions are paged after a cursor of their key and number, which
-  // reads "<key>/<number>". GraphQL wants a token, and refuses a spent quota
-  // with a 200. Hits read "discussions <after>", "comments <number> <after>",
-  // "replies <id> <after>" and "refused".
   export function discussions(state: Discussions, meter?: Meter): Fake {
     const hits: string[] = [];
     const server = Bun.serve({
@@ -344,8 +334,6 @@ export namespace Fake {
 
   export type Hn = { items: Record<number, unknown>; max: number };
 
-  // Like Firebase, an id it does not hold is a 200 with a null body.
-  // Hits read "max" and "<id>".
   export function hn(state: Hn): Fake {
     const hits: string[] = [];
     const server = Bun.serve({
@@ -365,8 +353,6 @@ export namespace Fake {
     return { url: server.url.origin, hits, stop: () => server.stop(true) };
   }
 
-  // A topic is its record as the list gives it, holding its id at 1, and its
-  // messages oldest first, each holding its id at [0][0][1].
   export type Groups = {
     group: string;
     topics: { record: unknown[]; messages: unknown[] }[];
@@ -375,9 +361,6 @@ export namespace Fake {
 
   type Frame = [string, string, string | null, null, null, unknown, string];
 
-  // Like Groups, one endpoint answers every procedure, framed after its
-  // prefix, and pages by an offset token, leaving it off the last page.
-  // Hits read "topics <token>", "thread <id> <token>" and "refused".
   export function groups(state: Groups): Fake {
     const hits: string[] = [];
     const page = <T>(rows: T[], count: number, token: string | null) => {

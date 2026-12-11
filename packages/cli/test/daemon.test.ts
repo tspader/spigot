@@ -22,7 +22,6 @@ type Test = {
   name: string;
   argv: string[];
   sources: Sources;
-  // The config saved while the daemon waits, or one that does not parse.
   reload?: Sources | "bad";
   stop?: "mid-run";
   expect: {
@@ -241,9 +240,6 @@ const tests: Test[] = [
   },
 ];
 
-// Fires the first runs, which wait at most a stagger, at once, and holds
-// every later wait, an interval of a minute or more. `held(n)` settles once
-// n waits have been held.
 function timers() {
   const waits: number[] = [];
   const state = { live: 0, held: 0 };
@@ -272,7 +268,6 @@ function timers() {
   return { timers: { set }, waits, held, live: () => state.live };
 }
 
-// The sources a reload starts: those it adds and those whose entry changed.
 const started = (before: Sources, after: Sources | "bad" | undefined) =>
   after === undefined || after === "bad"
     ? 0

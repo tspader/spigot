@@ -60,8 +60,6 @@ export namespace Render {
   const some = <T>(value: T | null | undefined): T[] =>
     value === null || value === undefined ? [] : [value];
 
-  // What its source says of a row: its score, and whether the source hides
-  // it or has deleted it.
   type Said = { score?: number | null; hidden: number; deleted: number };
 
   const points = (s: Said): string[] =>
@@ -170,7 +168,6 @@ export namespace Render {
     return [shown, ...depth, ...hidden].join(" · ");
   }
 
-  // A reply whose parent is not held hangs at the top, so it says what it answers.
   function stray(w: Thread.Window, r: Thread.Row): string[] {
     const parent = r.post.parent;
     return r.depth === 1 &&
@@ -234,8 +231,6 @@ export namespace Render {
     ].join("\n");
   }
 
-  // What stdout can show. Colors and hyperlinks are for a terminal, and so is
-  // wrapping to its width; piped output, which agents read, stays plain.
   export type Term = { color: boolean; links: boolean; width: number | null };
 
   export const plain: Term = { color: false, links: false, width: null };
@@ -252,11 +247,8 @@ export namespace Render {
 
   const bare: Paint = (text) => text;
 
-  // A provider kind gets its hue from its name, out of the ones spn paints
-  // names with, at the same saturation and value.
   const hues = [30, 40, 50, 60, 160, 180, 200, 220, 240, 250, 280, 310, 340];
 
-  // FNV-1a, so a name keeps its hue from run to run.
   const hash = (text: string): number =>
     [...new TextEncoder().encode(text)].reduce(
       (h, byte) => Math.imul(h ^ byte, 0x01000193) >>> 0,
@@ -274,7 +266,6 @@ export namespace Render {
   export const kind = (term: Term, name: string): Paint =>
     term.color ? rgb(...hsv(hues[hash(name) % hues.length]!, 0.4, 0.75)) : bare;
 
-  // A table under a dim heading, no wider than the terminal.
   export const table = (
     term: Term,
     headers: string[],
@@ -287,7 +278,6 @@ export namespace Render {
       theme: term.color ? t : plainTheme,
     }).join("\n");
 
-  // How long, in its largest whole unit.
   export function span(ms: number): string {
     const s = Math.max(0, Math.floor(ms / 1000));
     const units: [number, string][] = [
@@ -302,8 +292,6 @@ export namespace Render {
   export const ago = (now: number, ms: number | null): string =>
     ms === null ? "never" : `${span(now - ms)} ago`;
 
-  // A stretch of a line and how it is painted. Only prose (titles, snippets)
-  // wraps between its words; a fact like a date or a count stays whole.
   type Seg = { text: string; paint: Paint; prose: boolean };
 
   const seg = (text: string, paint: Paint = bare): Seg => ({
@@ -327,7 +315,6 @@ export namespace Render {
     link: (url: string | null) => Paint;
   };
 
-  // Control characters would reach the terminal as commands.
   const clean = (text: string): string =>
     text.replace(/\t/g, " ").replace(/[\x00-\x1f\x7f]/g, "");
 
@@ -353,8 +340,6 @@ export namespace Render {
     (text) =>
       outer(inner(text));
 
-  // A word is the pieces between two runs of spaces, so its paint can change
-  // midway, as it does where a hit is part of a word.
   type Word = { gap: Seg[]; word: Seg[] };
 
   function parts(s: Seg): string[] {
@@ -383,8 +368,6 @@ export namespace Render {
   const wide = (segs: Seg[]): number =>
     segs.reduce((n, s) => n + Bun.stringWidth(s.text), 0);
 
-  // Fills rows up to their room, breaking only at spaces, which the break
-  // drops; a word wider than a row gets a row to itself.
   function fill(list: Word[], first: number, rest: number): Seg[][] {
     const rows: Seg[][] = [[]];
     const state = { room: first };
@@ -404,8 +387,6 @@ export namespace Render {
     return rows;
   }
 
-  // Neighbours painted alike are painted as one, so a link spans the spaces
-  // between its words.
   function draw(row: Seg[]): string {
     const runs: Seg[] = [];
     for (const s of row) {
@@ -417,8 +398,6 @@ export namespace Render {
     return runs.map((r) => r.paint(r.text)).join("");
   }
 
-  // A line at an indent. On a terminal it wraps at spaces to the width, each
-  // continuation at hang; elsewhere it stays one line.
   function lay(o: Term, indent: number, segs: Seg[], hang = indent): string {
     const width = o.width ?? Infinity;
     return fill(words(segs), width - indent, width - hang)
@@ -429,11 +408,9 @@ export namespace Render {
   const fields = (segs: Seg[]): Seg[] =>
     segs.flatMap((s, i) => (i === 0 ? [s] : [seg("  "), s]));
 
-  // Results sit two blank lines apart, the first one under its summary.
   const spaced = (results: string[][]): string[] =>
     results.flatMap((r, i) => [...(i === 0 ? [""] : ["", ""]), ...r]);
 
-  // A snippet, wrapped as a block under the line it belongs to.
   function quote(line: Snippet.Line, indent: number, ink: Ink): string[] {
     if (line.spans.length === 0) return [];
     return [
@@ -445,7 +422,6 @@ export namespace Render {
     ];
   }
 
-  // A hit under its thread: its bar and facts, then its snippet.
   function hit(facts: Seg[], snippet: Snippet.Line, ink: Ink): string[] {
     return [
       lay(ink.term, 2, [seg("▌", ink.dim), seg(" "), ...fields(facts)], 6),
@@ -464,9 +440,6 @@ export namespace Render {
     ...(o.hidden ? ["hidden and deleted included"] : []),
   ];
 
-  // On a terminal a thread's title leads to its page. A thread found alone
-  // says when it began and how many messages it holds; above its hits, those
-  // say more.
   function headline(
     h: Search.Head,
     link: Link,
@@ -494,8 +467,6 @@ export namespace Render {
     );
   }
 
-  // A link the thread carries, like a story's url, is always shown; its page
-  // only off a terminal, where the title cannot lead there.
   function pages(h: Search.Head, link: Link, ink: Ink): string[] {
     return [
       ...some(h.link).map((l) => `  ${ink.place(l)}`),
@@ -510,8 +481,6 @@ export namespace Render {
     new: "newest first",
   };
 
-  // The top threads go by their score where their source keeps one and by
-  // their messages where it does not, so the order is named for what is shown.
   function top(rows: Search.Head[]): string {
     const scored = rows.filter((h) => h.score !== null).length;
     if (scored === 0) return "most messages first";

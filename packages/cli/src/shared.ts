@@ -24,8 +24,6 @@ export namespace Shared {
     throw new Error(z.prettifyError(result.error));
   }
 
-  // Results go straight to stdout: consola rewrites `code` and _emphasis_
-  // in what it logs, which corrupts quoted text and refs.
   export const print = (text: string): void => {
     process.stdout.write(`${text}\n`);
   };
@@ -85,7 +83,6 @@ export namespace Shared {
     )
     .refine((names) => names.length > 0, "expected source names, like a,b");
 
-  // A search reads one index file: the shared one, or the one its sources share.
   export function index(config: Config, names?: string[]): string {
     if (names === undefined) return Config.index(config.dir);
     const files = Map.groupBy(

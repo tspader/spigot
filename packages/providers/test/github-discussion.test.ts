@@ -43,8 +43,6 @@ const comment = (id: number, number: number, extra = {}) => ({
 const reply = (id: number, number: number, to: number) =>
   comment(id, number, { replyTo: { databaseId: to } });
 
-// A discussion as the server holds it: its hidden time, and each comment
-// with the ids of its replies.
 const held = (
   number: number,
   key: number,
@@ -69,8 +67,6 @@ const config = (api: string): Discussion.Config => ({
 
 const sizes = { page: 2, comments: 2, replies: 2, chunk: 10 };
 
-// Another run over the bench's index and file, as a later sync would make it,
-// stopped once it has emitted `stop` pages, or failing to write page `fail`.
 function again(
   b: Testing.Bench<Discussion.Config>,
   provider: Provider.Provider<Discussion.Config>,

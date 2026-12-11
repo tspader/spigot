@@ -29,8 +29,6 @@ export namespace Thread {
 
   export type At = { thread: Store.Id } | { message: Store.Id };
 
-  // A flat thread is one where no message answers another, as in a chat
-  // topic, so a message's replies are read as the messages after it.
   export type Tree = {
     thread: Store.Id | null;
     head: Head | null;
@@ -40,7 +38,6 @@ export namespace Thread {
     flat: boolean;
   };
 
-  // Hidden shows the replies their source hides.
   export type Options = {
     limit: number;
     depth: number;
@@ -57,7 +54,6 @@ export namespace Thread {
     folded: number;
   };
 
-  // Hidden counts the replies left out because their source hides them.
   export type Window = {
     thread: Store.Id | null;
     head: Head | null;
@@ -84,8 +80,6 @@ export namespace Thread {
     left join messages_facts f on f.key = m.key
     left join authors a on a.source = m.source and a.id = m.author`;
 
-  // The index keeps what a row said before its source deleted it; none of
-  // that is shown.
   const lead = (at: Store.Scope, id: Store.Id): Head | null => {
     const head = at.db
       .query<Head, Key>(
@@ -113,8 +107,6 @@ export namespace Thread {
       .query<Line, Key>(`${post} where m.source = $source and m.thread = $id`)
       .all({ source: at.source, id });
 
-  // A message outside any thread brings the messages it answers and its
-  // replies. The cross joins keep each step on an index lookup per row.
   const kin = (at: Store.Scope, id: Store.Id) =>
     at.db
       .query<Line, Key>(
@@ -137,7 +129,6 @@ export namespace Thread {
 
   type Value = Store.Id | null;
 
-  // The order SQLite gives: nulls, then numbers, then text.
   const order = (a: Value, b: Value): number =>
     a === b
       ? 0
@@ -156,8 +147,6 @@ export namespace Thread {
   const compare = (a: Post, b: Post) =>
     order(a.time, b.time) || order(a.id, b.id);
 
-  // The replies to a parent run in the order their source gives them; one it
-  // gave no place follows those, by time.
   const place = (a: Line, b: Line) =>
     (a.rank === null ? 1 : 0) - (b.rank === null ? 1 : 0) ||
     (a.rank ?? 0) - (b.rank ?? 0) ||
@@ -267,8 +256,6 @@ export namespace Thread {
   export const load = (at: Store.Scope, to: At): Tree =>
     "thread" in to ? whole(at, to.thread) : around(at, to.message);
 
-  // A hidden reply goes with everything under it; a deleted one stays only
-  // to hold up the replies still shown.
   function prune(node: Node, o: Options, left: { n: number }): Node | null {
     if (node.post.hidden === 1 && !o.hidden) {
       left.n += 1 + node.size;

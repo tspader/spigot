@@ -7,8 +7,6 @@ export namespace Keep {
 
   export type Bad = { kind: string; id: Store.Id; reason: string };
 
-  // Only payloads that could not be read are indexed, so listing them reads
-  // none of the rest.
   export const tables = `
 create table if not exists kept (
   kind  text not null,
@@ -25,7 +23,6 @@ create index if not exists kept_bad on kept(kind, id) where error is not null;
 
   const reasons = (bad: Bad[]) => new Map(bad.map((b) => [key(b), b.reason]));
 
-  // The latest payload fetched for an id replaces the one held.
   export function put(db: Database, entries: Entry[], bad: Bad[] = []): void {
     const why = reasons(bad);
     const upsert = db.query<
@@ -84,8 +81,6 @@ create index if not exists kept_bad on kept(kind, id) where error is not null;
     }
   }
 
-  // What a payload becomes: its rows, the reason it cannot be read, or null
-  // when the provider leaves it out altogether.
   export type Reader = (body: unknown) => Store.Batch | string | null;
 
   export const reader =
@@ -131,11 +126,8 @@ create index if not exists kept_bad on kept(kind, id) where error is not null;
 
   type Readers = Record<string, Reader>;
 
-  // The part of a provider's ctx that keeping needs.
   type Ctx = { db: Database; emit: (batch: Store.Batch) => void };
 
-  // Emits what the entries read as, then keeps them. `also` runs in the
-  // same transaction, which is where a provider moves its cursor.
   export function save(
     ctx: Ctx,
     readers: Readers,
@@ -150,8 +142,6 @@ create index if not exists kept_bad on kept(kind, id) where error is not null;
     })();
   }
 
-  // Emits everything kept once more, as it reads now, and notes what no
-  // longer reads.
   export function replay(ctx: Ctx, readers: Readers, size: number): void {
     for (const entries of pages(ctx.db, size)) {
       const got = read(readers, entries);

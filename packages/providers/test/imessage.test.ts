@@ -184,9 +184,6 @@ Testing.each("Imessage.read", readings, (it) => {
   expect(bad.map((b) => [b.kind, b.id])).toEqual(it.expect.bad ?? []);
 });
 
-// A step runs the provider once (or replays it) and checks the requests it
-// made, the messages it emitted in order, and the marks it holds after.
-// `crash` makes that emit throw, as if the process died there.
 type Step = {
   server?: Fake.Imessage;
   replay?: boolean;

@@ -51,7 +51,6 @@ export namespace Testing {
 
   export const epoch = Date.parse("2026-01-01T00:00:00.000Z");
 
-  // A snippet line written with «» around its hits and … at a clipped end.
   export function line(text: string): Snippet.Line {
     const head = text.startsWith("…");
     const tail = text.endsWith("…");
@@ -152,8 +151,6 @@ export namespace Testing {
       .all(at.source)
       .map(({ source: _, key: __, ...row }) => row as unknown as T);
 
-  // The facts held about a source's rows, threads before messages and each
-  // in id order, with only what was said of each.
   export const facts = (at: Store.Scope): Store.Fact[] =>
     [
       `select t.id as thread, f.score, f.hidden, f.deleted
@@ -191,8 +188,6 @@ export namespace Testing {
     emitted: Store.Batch[];
   };
 
-  // A provider's ctx over an in-memory index and file. `stop` aborts the run
-  // once that many batches have been emitted.
   export function bench<C>(
     provider: Provider.Provider<C>,
     config: C,

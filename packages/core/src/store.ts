@@ -33,10 +33,6 @@ export namespace Store {
     text: string | null;
   };
 
-  // What a source says of a row it already gave, which can change where the
-  // row cannot: a thread's score, whether the source hides a row or has
-  // deleted it, a message's place among the replies to its parent, and how
-  // many replies the source counts to it. A field left out stays as it was.
   export type Fact =
     | { thread: Id; score?: number; hidden?: number; deleted?: number }
     | {
@@ -67,7 +63,6 @@ pragma cache_size = -262144;
 pragma busy_timeout = 10000;
 `;
 
-  // Ids are the source's own, an integer or a string, so their columns are untyped.
   const tables = `
 create table if not exists sources (
   id   integer primary key,
@@ -140,7 +135,6 @@ create table if not exists syncs (
 );
 `;
 
-  // Columns a table gained after it was first made, added to one made before.
   const gained = [
     { table: "syncs", column: "threads", type: "integer" },
     { table: "syncs", column: "messages", type: "integer" },
@@ -168,7 +162,6 @@ create table if not exists syncs (
     { table: "messages", columns: ["text"] },
   ];
 
-  // Rows are written once, so the index only ever needs the insert.
   const fts = (f: Fts) => `
 create virtual table if not exists ${f.table}_fts using fts5(${f.columns.join(", ")}, content = '${f.table}', content_rowid = 'key', ${tokenize});
 create trigger if not exists ${f.table}_fts_insert after insert on ${f.table} begin
@@ -178,9 +171,6 @@ end;`;
 
   const schema = [tables, ...search.map(fts)].join("\n");
 
-  // SQLite counts rows only by walking every one, so each source's totals are
-  // kept beside its rows. A source without them, enrolled before they were
-  // kept or just now, is counted once.
   const tally = `
 insert into counts (source, threads, messages)
   select s.id,
@@ -258,9 +248,6 @@ insert into counts (source, threads, messages)
 
   const next = (name: string) => `coalesce(excluded.${name}, ${name})`;
 
-  // Facts sit beside their row, under its key, so the row itself is never
-  // written again. A fact about a row that is not held is dropped, and one
-  // that says what is already held writes nothing.
   const note = (table: Said) =>
     `insert into ${table}_facts (key, ${said[table].join(", ")})
   select key, ${said[table].map((name) => `$${name}`).join(", ")}
@@ -277,8 +264,6 @@ insert into counts (source, threads, messages)
       ]),
     );
 
-  // A row already held is left as it is: the first write of an id is the
-  // only one. A fact goes the other way: the last one said stands.
   export function write(at: Scope, batch: Batch): Written {
     const written = { containers: 0, authors: 0, threads: 0, messages: 0 };
     at.db.transaction(() => {
@@ -336,8 +321,6 @@ insert into counts (source, threads, messages)
     })();
   }
 
-  // When a source last caught up and what that run wrote, and when and why
-  // a run of it last failed.
   export type Sync = {
     synced: number | null;
     threads: number | null;
@@ -372,7 +355,6 @@ insert into counts (source, threads, messages)
     error: null,
   };
 
-  // An index opened only to read may predate the table, or its later columns.
   export function sync(at: Scope): Sync {
     const kept = at.db
       .query("select 1 from sqlite_master where name = 'syncs'")
@@ -386,7 +368,6 @@ insert into counts (source, threads, messages)
     ) as Sync;
   }
 
-  // A run that failed since the source last caught up.
   export const failing = (s: Sync): boolean =>
     s.failed !== null && (s.synced === null || s.failed > s.synced);
 

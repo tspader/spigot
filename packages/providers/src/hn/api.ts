@@ -25,7 +25,6 @@ export namespace Api {
   export const maxitem = (http: Http.Client, api: string): Promise<number> =>
     http.read({ url: `${api}/maxitem.json`, headers }, z.number().int());
 
-  // Firebase answers an id it does not hold with null.
   export const item = (
     http: Http.Client,
     api: string,

@@ -45,7 +45,6 @@ const head = (id: number) =>
 const reply = (id: number, parent: number, root: number | null) =>
   message({ id, thread: root, parent, author: "B", time: ms, text: `C${id}` });
 
-// What HN says of a story and of a comment that are neither dead nor deleted.
 const scored = (id: number, extra = {}): Store.Fact => ({
   thread: id,
   score: 1,
@@ -138,9 +137,6 @@ Testing.each("Hn link", links, (it) => {
   expect(Hn.provider().link!(Hn.Config.parse({}), it.at)).toBe(it.expect);
 });
 
-// One run over ids from the first item to the last, with gaps as ids the
-// api has nothing for, two to a chunk so parents are found both inside a
-// chunk and in the provider's table.
 type Reading = {
   name: string;
   held?: Hn.Row[];
@@ -383,11 +379,6 @@ Testing.each("Hn rows", readings, async (it) => {
   });
 });
 
-// One run per step, all on one provider file, one index and one clock.
-// `hits` are the fake's requests for that run, in any order; `emitted` the
-// ids of the rows in each batch emitted, so a repeat or a gap shows, and a
-// batch of facts alone shows as empty. `set` changes or adds items on the
-// server, and `wait` moves the clock that many days.
 type Step = {
   set?: Record<number, Item | null>;
   max?: number;

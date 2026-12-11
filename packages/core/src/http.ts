@@ -16,10 +16,6 @@ export namespace Http {
     signal: AbortSignal;
   };
 
-  // A request with a body is a POST. A host that keeps more than one quota
-  // for a credential names the one a request counts against as its bucket.
-  // A host that guards its json against being run as a script puts a prefix
-  // in front of it, which the request names to have it cut off.
   export type Request = {
     url: string;
     headers?: Record<string, string>;
@@ -31,15 +27,11 @@ export namespace Http {
   export const method = (request: Request): string =>
     request.body === undefined ? "GET" : "POST";
 
-  // Json is whatever the host answered; read is that answer in the shape its
-  // caller expects.
   export type Client = {
     json: (request: Request) => Promise<unknown>;
     read: <T>(request: Request, schema: z.ZodType<T>) => Promise<T>;
   };
 
-  // An answer that is not in the shape its caller reads is the request's
-  // bad response, whichever layer of the answer it was found in.
   export function shaped<T>(
     schema: z.ZodType<T>,
     value: unknown,
@@ -130,7 +122,6 @@ export namespace Http {
       .then((res) => read(d, gate, res, request.prefix))
       .catch((error: Error): Got => ({ kind: "retry", reason: error.message }));
 
-  // Every wait ends early when the run is stopped.
   type At = { method: string; url: string };
 
   function rest(d: Deps, at: At, ms: number): Promise<void> {
@@ -146,7 +137,6 @@ export namespace Http {
     });
   }
 
-  // A rate limit is waited out however long it is and never uses up a try.
   async function json(d: Deps, request: Request): Promise<unknown> {
     const at = { method: method(request), url: request.url };
     const gate = Limit.gate(

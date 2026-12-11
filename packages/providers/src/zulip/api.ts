@@ -39,8 +39,6 @@ export namespace Api {
     headers: Record<string, string>;
   };
 
-  // Anonymous access goes through the web client's routes, and the server
-  // answers a message query only if its narrow asks for web-public channels.
   const mode = (at: At): Mode =>
     at.email === undefined || at.key === undefined
       ? {

@@ -7,7 +7,6 @@ import { Imessage } from "./imessage/imessage";
 import { Zulip } from "./zulip/zulip";
 
 export namespace Providers {
-  // Every provider there is, under the name a source's config asks for it by.
   export const all: Record<string, Provider.Any> = {
     "github-discussions": Discussion.provider(),
     "github-issues": Issue.provider(),

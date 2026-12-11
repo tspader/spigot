@@ -35,10 +35,6 @@ export namespace Github {
       .optional(),
   });
 
-  // GraphQL counts against its own quota, and answers a refusal with a 200
-  // whose errors say why. A spent quota is one of those, and its headers have
-  // already held the gate until the reset, so asking again waits it out. Every
-  // id comes back in the new format, which old objects do not use by default.
   export async function graphql<T>(
     http: Http.Client,
     at: At,

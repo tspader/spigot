@@ -200,7 +200,6 @@ Testing.each("Keep", tests, (it) => {
 
 const N = z.object({ n: z.number() });
 
-// A reads as a thread, B is left out, and nothing reads a C.
 const readers: Record<string, Keep.Reader> = {
   A: Keep.reader(N, (v) => ({ threads: [Testing.thread({ id: v.n })] })),
   B: Keep.reader(N, () => null),

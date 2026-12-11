@@ -16,8 +16,6 @@ const log: Daemon.Log = {
   error: (line) => console.error(line),
 };
 
-// Editors save in more than one write, or rename a new file over the old,
-// so the directory is watched and a change waits for its writes to settle.
 const watch =
   (file: string) =>
   (change: () => void): (() => void) => {

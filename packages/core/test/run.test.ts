@@ -21,8 +21,6 @@ type Config = z.infer<typeof Config>;
 
 type Fault = "throw" | "fetch";
 
-// Fetches numbered pages until the server has no more, emitting each before
-// moving its cursor, and keeps each page to replay.
 async function crawl(ctx: Provider.Ctx<Config>, fault?: Fault) {
   const at = Number(State.get(ctx.db, "next") ?? "0");
   const page = (await ctx.http.json({
@@ -58,8 +56,6 @@ const pager = (o: { replay?: boolean; fault?: Fault } = {}) =>
 
 type Served = Testing.Fake & { pages: Record<string, Store.Batch[]> };
 
-// Serves /<source>/<n> as page n of that source, and null past the last one,
-// or a 404 where asked to fail.
 function serve(fault?: Fault): Served {
   const hits: string[] = [];
   const pages: Record<string, Store.Batch[]> = {};
@@ -102,7 +98,6 @@ const fresh = (name: string) => {
   return here;
 };
 
-// Each database removes its write-ahead log when its last handle closes.
 const unclosed = (here: string) =>
   fs.readdirSync(here).filter((file) => file.endsWith("-wal"));
 

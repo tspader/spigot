@@ -12,10 +12,8 @@ export namespace Groups {
 
   export type Options = { page: number; messages: number; chunk: number };
 
-  // Groups refuses a list page of 100.
   export const defaults: Options = { page: 50, messages: 100, chunk: 1000 };
 
-  // The last activity each topic had when its messages were fetched.
   export const tables = `
 create table if not exists topics (
   id    text primary key,
@@ -28,10 +26,6 @@ create table if not exists topics (
   const who = (p: Api.Person): Store.Id =>
     typeof p[3] === "string" && p[3] !== "" ? p[3] : p[0];
 
-  // Groups cuts a message into what its author wrote (1), the quotes and
-  // signatures it shows among that (2), and the quoted tail it folds away
-  // (3). The index takes what Groups shows, unless that is nothing, as in a
-  // bare forward, when it takes all of it.
   export function text(pieces: Api.Piece[]): string | null {
     const html = (kept: Api.Piece[]) =>
       Text.plain(kept.map((p) => p[1][1]).join(""));
@@ -39,8 +33,6 @@ create table if not exists topics (
     return blank(shown === "" ? html(pieces) : shown);
   }
 
-  // A topic is a thread, and every message in it, the first one too, is a
-  // message. Groups shows no message as answering another.
   export const readers: Record<string, Keep.Reader> = {
     topic: Keep.reader(Api.Topic, (t) => ({
       threads: [
@@ -75,13 +67,6 @@ create table if not exists topics (
     }),
   };
 
-  // The mark is the newest activity in the group when the last walk that
-  // reached its end began. A walk goes from the newest topic down, fetching
-  // each one whose activity moved since it was fetched, and stops at the
-  // page that reaches back past the mark, since every topic older than that
-  // was fetched by the walk that set it. A walk cut short leaves the mark,
-  // so the next one starts again from the top and passes over the topics
-  // already fetched.
   const mark = "mark";
 
   const Mark = z.number().int();
@@ -90,7 +75,6 @@ create table if not exists topics (
     Provider.define({
       name: "google-groups",
       config: Config,
-      // Groups publishes no limit and sends no quota headers.
       pace: { gap: 1000, keep: 0 },
 
       async run(ctx) {

@@ -128,8 +128,6 @@ create table if not exists marks (
       .map((body) => ({ kind: "message", id: body.id, body }));
   }
 
-  // A conversation's mark moves with the last of its messages, so one cut
-  // short is fetched whole again.
   const save = (
     ctx: Provider.Ctx<Config>,
     entries: Keep.Entry[],

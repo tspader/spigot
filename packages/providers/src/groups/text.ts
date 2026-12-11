@@ -37,17 +37,12 @@ export namespace Text {
     return raw === undefined || raw === "" ? null : Html.decode(raw);
   };
 
-  // An address as a mail's text tends to write it, without its scheme.
   const bare = (url: string) =>
     url.replace(/^[a-z]+:(\/\/)?/i, "").replace(/\/$/, "");
 
   const preformed = (tag: string, attrs: string) =>
     tag === "pre" || /white-space\s*:\s*pre/i.test(attrs);
 
-  // Mail as Groups shows it: a div or a br ends a line, a paragraph stands
-  // apart, a blockquote is quoted with >, and whitespace collapses except
-  // where the mail kept it as written. A link whose text is not its address
-  // keeps the address after it.
   export function plain(html: string): string {
     const state = {
       lines: [] as Line[],
@@ -121,7 +116,6 @@ export namespace Text {
       else if (blocks.has(o.tag)) end();
       if (o.tag === "blockquote") state.depth -= 1;
     };
-    // A tag closed past others that were left open closes them too.
     const closed = (tag: string) => {
       const at = state.open.findLastIndex((o) => o.tag === tag);
       if (at === -1) return;

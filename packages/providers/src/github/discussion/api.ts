@@ -38,8 +38,6 @@ export namespace Api {
     more: boolean;
   };
 
-  // Every field a payload might be read for later is asked for now, so that
-  // reading more of it never needs the source again.
   const fragments = {
     actor: `
 fragment actor on Actor {
@@ -80,7 +78,6 @@ fragment comments on DiscussionCommentConnection {
 }`,
   };
 
-  // GraphQL refuses a query that defines a fragment it does not use.
   const query = (body: string, uses: (keyof typeof fragments)[]) =>
     [body, ...uses.map((name) => fragments[name])].join("\n");
 
@@ -126,7 +123,6 @@ query($id: ID!, $after: String, $first: Int!) {
   const paged = <T extends z.ZodType>(node: T) =>
     z.object({ pageInfo: Info, nodes: z.array(node) });
 
-  // The crawl checks only what it steers by; the rest is read from what was kept.
   const Row = z.looseObject({ id: z.string(), databaseId: z.number().int() });
   type Row = z.infer<typeof Row>;
 
@@ -152,7 +148,6 @@ query($id: ID!, $after: String, $first: Int!) {
 
   const most = 100;
 
-  // Follows a connection past the page it came on to its end.
   async function rest<T>(
     first: { pageInfo: Info; nodes: T[] },
     next: (after: string | null) => Promise<{ pageInfo: Info; nodes: T[] }>,
@@ -194,8 +189,6 @@ query($id: ID!, $after: String, $first: Int!) {
       return got.node.comments;
     });
 
-  // A page of discussions comes with all of their comments and replies, each
-  // its own entry, however many more requests that takes.
   export async function page(
     http: Http.Client,
     at: Github.At,

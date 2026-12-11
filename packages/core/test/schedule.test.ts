@@ -16,8 +16,6 @@ type Test = {
 
 type Timer = { at: number; seq: number; fn: () => void; live: boolean };
 
-// Time moves only when advanced, firing due timers in order and letting
-// every promise they start settle before the next one fires.
 function world() {
   const state = { now: 0, seq: 0 };
   const queue: Timer[] = [];

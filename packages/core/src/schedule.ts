@@ -32,7 +32,6 @@ export namespace Schedule {
     ) => void;
   };
 
-  // Backs off from the job's own interval, so the cap never shortens it.
   const backoff = (every: number, failures: number, cap: number) =>
     Math.max(every, Math.min(cap, every * 2 ** failures));
 
@@ -55,7 +54,6 @@ export namespace Schedule {
 
   type Got<T> = { ok: true; value: T } | { ok: false; error: unknown };
 
-  // The next wait starts when a run settles, so a job never overlaps itself.
   async function cycle<T>(
     job: Job<T>,
     d: Deps,
@@ -82,7 +80,6 @@ export namespace Schedule {
     }
   }
 
-  // A job on its own, its first run after `first`.
   export const one = <T>(
     job: Job<T>,
     d: Deps,
@@ -103,7 +100,6 @@ export namespace Schedule {
       jobs.map((job, i) => cycle(job, d, on, i * o.stagger, next(job))),
     ).then(() => undefined);
 
-  // Settles once the signal aborts and every run in progress has settled.
   export const every = <T>(
     jobs: Job<T>[],
     d: Deps,

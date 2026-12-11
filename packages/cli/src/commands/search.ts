@@ -23,15 +23,10 @@ export namespace Search {
     hidden: z.boolean(),
   });
 
-  // Both kinds share the screen, so each gets half as many by default.
   const limits = { one: Core.defaults.limit, both: Core.defaults.limit / 2 };
 
-  // Asked says whether the kinds were named, by flag, by a thread to search,
-  // or by a score to reach.
   type Kinds = { threads: boolean; messages: boolean; asked: boolean };
 
-  // A thread to search in has only messages to give, and only a thread has
-  // a score.
   function kinds(a: z.infer<typeof Args>): Kinds {
     if (a.thread !== undefined && a.min !== undefined)
       throw new Error(
@@ -56,8 +51,6 @@ export namespace Search {
       : { threads: a.threads, messages: a.messages, asked: true };
   }
 
-  // A query on a column only threads have (title:, link:) cannot search
-  // messages; unless they were asked for, they are left out.
   function messages(
     db: Database,
     o: Core.MessageOptions,
@@ -98,8 +91,7 @@ export namespace Search {
       },
       in: {
         type: "string",
-        description:
-          "a comma separated list of sources",
+        description: "a comma separated list of sources",
       },
       thread: {
         type: "string",

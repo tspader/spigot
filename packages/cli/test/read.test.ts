@@ -163,8 +163,6 @@ const said = (
 ): Store.Message =>
   message({ id, thread: 1, parent, author: 1, time: day(n), text });
 
-// A source that says things of its rows: scores, an order for replies, and
-// rows it hides or has deleted.
 const s: Partial<Store.Rows> = {
   authors: [{ id: 1, name: "W", bot: 0 }],
   threads: [
@@ -770,8 +768,6 @@ ${read.thread}`,
   },
 ];
 
-// Bun cannot set process.exitCode back to undefined, so a failure is caught
-// at Shared.fail before it would set the code for every later test.
 Testing.each("read", tests, async (it) => {
   const out: string[] = [];
   const errors: string[] = [];

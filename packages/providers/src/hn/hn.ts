@@ -15,8 +15,6 @@ export namespace Hn {
 
   export const defaults: Options = { chunk: 200, concurrency: 8 };
 
-  // What the crawl steers by: every id it has asked for, with the kind of
-  // item it got, when that was posted and the story it hangs under.
   export const tables = `
 create table if not exists items (
   id   integer primary key,
@@ -73,10 +71,6 @@ create table if not exists items (
     return is(threads, above.type) ? above.id : above.root;
   }
 
-  // What HN says of an item for now: a story's points, whether the item is
-  // dead or deleted, and the order it ranks the item's replies in. How many
-  // replies a comment has is said only once it is old enough to have settled;
-  // until then the index counts the ones it holds.
   function facts(item: Api.Item, settled: boolean): Store.Fact[] {
     const state = { hidden: flag(item.dead), deleted: flag(item.deleted) };
     const kids = item.kids ?? [];
@@ -135,8 +129,6 @@ create table if not exists items (
 
   type Read = { rows: Row[]; batch: Store.Rows };
 
-  // Ids go in ascending order, so a parent earlier in the same chunk is
-  // found here before the chunk's rows are written.
   function read(got: Got[], up: Up, settled: boolean): Read {
     const out: Read = {
       rows: [],
@@ -201,7 +193,6 @@ create table if not exists items (
 
   const Mark = z.number().int().nonnegative();
 
-  // Each value is the last id its pass has finished.
   const held = (ctx: Provider.Ctx<Config>, key: "head" | "settled") =>
     State.read(ctx.db, key, Mark) ?? ctx.config.from - 1;
 
@@ -232,8 +223,6 @@ create table if not exists items (
 
   type Due = { id: number; type: string | null; time: number | null };
 
-  // An id the api had nothing for has no time of its own; ids ascend with
-  // time, so it is as old as the next item that has one.
   const due = `select id, type, coalesce(time, (
     select time from items later
     where later.id > items.id and later.time is not null
@@ -241,11 +230,6 @@ create table if not exists items (
   )) as time
   from items where id > ? order by id limit ?`;
 
-  // An item is read once more when it is old enough to have settled, for
-  // what HN says of it by then; what it said itself is never emitted again.
-  // The api can answer a brand-new id with nothing and serve the item later.
-  // Nothing was emitted for such an id, so its second read is its first: the
-  // item is emitted and its row written.
   async function second(ctx: Provider.Ctx<Config>, o: Options): Promise<void> {
     const cutoff = ctx.clock.now() / 1000 - ctx.config.settle * day;
     const page = ctx.db.query<Due, [number, number]>(due);
@@ -293,8 +277,6 @@ create table if not exists items (
     Provider.define({
       name: "hn",
       config: Config,
-      // Firebase publishes no limit and sends no quota headers. At 10ms a
-      // day of HN, about 26,000 requests over both passes, takes 4-5 minutes.
       pace: { gap: 10, keep: 0 },
 
       async run(ctx) {

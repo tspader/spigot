@@ -41,9 +41,6 @@ export namespace Search {
 
   export type Messages = { groups: Group[]; total: number; threads: number };
 
-  // Since is the first moment wanted and until the first one not, so two
-  // spans that meet at a date share nothing. Hidden lets in what a source
-  // hides or has deleted.
   export type Filter = {
     query: string;
     limit: number;
@@ -125,12 +122,9 @@ export namespace Search {
   const size = (at: string) =>
     `(select count(*) from messages m where m.source = ${at}.source and m.thread = ${at}.id)`;
 
-  // The replies held to a message. Where its source has said how many it
-  // counts, that stands instead and nothing is counted.
   const replies = (at: string) =>
     `(select count(*) from messages r where r.source = ${at}.source and r.parent = ${at}.id)`;
 
-  // A thread without a time of its own (a chat topic) starts at its first message.
   const start = (at: string) =>
     `coalesce(${at}.time, (select min(m.time) from messages m where m.source = ${at}.source and m.thread = ${at}.id))`;
 
@@ -149,8 +143,6 @@ export namespace Search {
     limit: number;
   };
 
-  // Bots are few and most sources have none, so a search asks who wrote each
-  // match only where its sources have any to leave out.
   function human(db: Database, o: Filter, sources: string | null, at: string) {
     if (o.bots) return "";
     const any = db
@@ -167,7 +159,6 @@ export namespace Search {
       : "";
   }
 
-  // What a source says of a row, where it has said anything.
   const facts = (at: string) =>
     `coalesce(${at}.hidden, 0) as hidden, coalesce(${at}.deleted, 0) as deleted`;
 
@@ -180,10 +171,6 @@ export namespace Search {
     new: "time desc, key desc",
   };
 
-  // The top threads are the ones their source scores highest, or where it
-  // keeps no score, the ones with the most messages. Counting those for every
-  // match, like asking the index how well each one matches, is only worth it
-  // when the order needs it.
   export function threads(db: Database, o: ThreadOptions): Threads {
     const match = query(o.query);
     check(db, "threads_fts", match);
@@ -266,10 +253,6 @@ export namespace Search {
     new: "time desc, key desc",
   };
 
-  // Within one thread the match still drives and the thread's keys only
-  // filter it: probing the index by rowid instead would make bm25 reread the
-  // term's whole doclist for every message. The + keeps the planner from
-  // turning the filter into those probes.
   const within = `and +messages_fts.rowid in
     (select key from messages where source = $source and thread = $thread)`;
 

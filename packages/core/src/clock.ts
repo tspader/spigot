@@ -4,8 +4,6 @@ export namespace Clock {
     sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
   };
 
-  // A sleep ends when its signal aborts, so a stopped run leaves no timer
-  // holding the process open.
   const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
     new Promise((resolve) => {
       if (signal?.aborted) return resolve();

@@ -1,14 +1,11 @@
 export namespace Snippet {
   export type Span = { text: string; hit: boolean };
 
-  // One line of a text, cut around its densest run of hits; head and tail say
-  // whether the line goes on past either end.
   export type Line = { spans: Span[]; head: boolean; tail: boolean };
 
   const open = "\x02";
   const close = "\x03";
 
-  // The whole column with its hits marked, for line() to cut from.
   export const query = (table: string, column: number) =>
     `select highlight(${table}, ${column}, char(2), char(3)) as text
      from ${table} where ${table} match $match and rowid = $key`;
@@ -16,15 +13,11 @@ export namespace Snippet {
   export const marked = (text: string | null): text is string =>
     text !== null && text.includes(open);
 
-  // Characters kept before the first hit, spanned by one run of hits, and
-  // shown in a line at most; urls longer than long are shortened.
   const lead = 48;
   const window = 80;
   const max = 240;
   const long = 64;
 
-  // A long url says little past its host, the parts with hits, and its last
-  // part, which is itself cut short unless a hit is in it.
   function url(raw: string): string {
     if (raw.length <= long) return raw;
     const [host = "", ...parts] = raw.replace(/^https?:\/\//, "").split("/");
@@ -41,8 +34,6 @@ export namespace Snippet {
     return [host, ...runs.map((part) => part ?? "…")].join("/");
   }
 
-  // Markup is noise in a line of plain text: links keep their words, tags and
-  // bold markers go, and long urls shrink.
   const tidy = (text: string): string =>
     text
       .replace(/!?\[([^\]\n]*)\]\([^)\s]*\)/g, "$1")
@@ -100,7 +91,6 @@ export namespace Snippet {
   const terms = (marks: Mark[]): number =>
     new Set(marks.map((m) => m.term)).size;
 
-  // Where the most distinct terms fall within one window.
   const anchor = (hits: Mark[], start: number): number =>
     hits.reduce(
       (best, m, i) => {
@@ -112,8 +102,6 @@ export namespace Snippet {
       { at: start, score: 0 },
     ).at;
 
-  // Starts a little before the anchor at the first word in reach, or else at
-  // the start of the word reach ends in.
   function clip(plain: string, start: number, at: number): number {
     const from = Math.max(start, at - lead);
     if (from === start || plain[from - 1] === " ") return from;
@@ -122,7 +110,6 @@ export namespace Snippet {
     return Math.max(start, plain.lastIndexOf(" ", from) + 1);
   }
 
-  // Ends at the line's end, or at the last word that fits.
   function end(plain: string, start: number, stop: number): number {
     if (stop - start <= max) return stop;
     const gap = plain.lastIndexOf(" ", start + max);
@@ -150,8 +137,6 @@ export namespace Snippet {
     return out;
   }
 
-  // The line with the most distinct terms, cut around its densest run of
-  // them; a text without hits gives its first line.
   export function line(text: string): Line {
     const { plain, marks } = parse(tidy(text));
     const rows = lines(plain);

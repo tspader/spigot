@@ -23,8 +23,6 @@ create table if not exists state (
     ).run(key, value);
   }
 
-  // A value kept as json, read back in the shape it was written in; null
-  // when nothing has been kept under the key.
   export function read<T>(
     db: Database,
     key: string,

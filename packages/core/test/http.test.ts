@@ -141,7 +141,6 @@ function serve(
 
 type Clocked = Clock.Source & { slept: number[] };
 
-// The test clock, noting every wait it is asked for.
 function clocked(): Clocked {
   const clock = Testing.clock();
   const slept: number[] = [];
@@ -155,8 +154,6 @@ function clocked(): Clocked {
   };
 }
 
-// A clock whose waits never end on their own, so only a stop can end them.
-// The first wait stops the run when given the controller.
 function stuck(halt?: AbortController): Clocked {
   const clock = Testing.clock();
   const slept: number[] = [];
@@ -726,7 +723,6 @@ const shapes: Shape[] = [
   },
 ];
 
-// Read asks the host and shaped checks what is in hand; both fail alike.
 Testing.each("Http.read", shapes, async (it) => {
   const server = Bun.serve({ port: 0, fetch: () => Response.json(it.answer) });
   const request = { url: server.url.origin, body: it.body };

@@ -27,7 +27,6 @@ export namespace Sources {
     return got;
   }
 
-  // The threads and messages written by the sync that last caught up.
   const latest = (s: Store.Sync): string =>
     s.synced === null
       ? "-"

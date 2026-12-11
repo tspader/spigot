@@ -86,16 +86,8 @@ export namespace Read {
   });
 
   export const thread = (d: Shared.Deps): Command =>
-    command(
-      d,
-      "Read a single thread",
-      (id) => ({ thread: id }),
-    );
+    command(d, "Read a single thread", (id) => ({ thread: id }));
 
   export const message = (d: Shared.Deps): Command =>
-    command(
-      d,
-      "Read a single message",
-      (id) => ({ message: id }),
-    );
+    command(d, "Read a single message", (id) => ({ message: id }));
 }

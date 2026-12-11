@@ -7,8 +7,6 @@ import { Daemon } from "./daemon";
 import { Sources } from "./source";
 
 export namespace Status {
-  // A signal of 0 only asks whether the process is there; one that is not
-  // ours to signal is there all the same.
   function alive(pid: number): boolean {
     const sent = Shared.attempt(() => process.kill(pid, 0));
     return sent.ok || (sent.error as { code?: string }).code === "EPERM";

@@ -21,7 +21,6 @@ export namespace Api {
   });
   export type Message = z.infer<typeof Message>;
 
-  // The crawl checks only what it steers by; the rest is read from what was kept.
   export const Listed = z.looseObject({
     id: z.string(),
     lastMessageAt: z.iso.datetime(),

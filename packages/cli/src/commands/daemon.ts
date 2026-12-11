@@ -17,7 +17,6 @@ export namespace Daemon {
 
   export type Deps = {
     config: Config;
-    // Reads the config again, and calls back once its file has changed.
     load: () => Config;
     watch: (change: () => void) => () => void;
     clock: Clock.Source;
@@ -26,7 +25,6 @@ export namespace Daemon {
     log: Log;
   };
 
-  // What a running daemon leaves in the data dir, so status can find it.
   export const Mark = z.object({ pid: z.number().int(), started: z.number() });
   export type Mark = z.infer<typeof Mark>;
 
@@ -74,7 +72,6 @@ export namespace Daemon {
     await Schedule.once(jobs, s, events(d));
   }
 
-  // A source runs until the daemon stops or its entry changes.
   type Live = { key: string; stop: AbortController; done: Promise<void> };
 
   const key = (config: Config, s: Config.Source) =>
@@ -86,8 +83,6 @@ export namespace Daemon {
       Config.interval(config, s),
     ]);
 
-  // A source whose entry changed starts again only once its old run has
-  // settled, so two runs never write one source at once.
   function start(
     d: Deps,
     config: Config,
@@ -135,9 +130,6 @@ export namespace Daemon {
       signal.addEventListener("abort", () => resolve(), { once: true });
     });
 
-  // Runs every source on its interval until stopped, taking up each change
-  // to the config as it is saved; one that does not parse is logged and the
-  // sources go on as they were.
   async function serve(d: Deps): Promise<void> {
     const live = new Map<string, Live>();
     const runs: Promise<void>[] = [];

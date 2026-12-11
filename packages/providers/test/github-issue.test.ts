@@ -40,8 +40,6 @@ const comment = (id: number, extra = {}) => ({
 
 const config = (api: string): Issue.Config => ({ repo: "o/r", api });
 
-// Another run over the bench's index and file, as a later sync would make it,
-// stopped once it has emitted `stop` pages, or failing to write page `fail`.
 function again(
   b: Testing.Bench<Issue.Config>,
   provider: Provider.Provider<Issue.Config>,

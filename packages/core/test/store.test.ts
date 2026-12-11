@@ -637,7 +637,6 @@ Testing.each("Store sources", aparts, (it) => {
     a: Testing.rows(it.expect.a),
     b: Testing.rows(it.expect.b),
   });
-  // A fact left behind would be read as the next row's to take its key.
   const facts = a.db
     .query<
       { n: number },
@@ -651,7 +650,6 @@ type Count = {
   name: string;
   writes: (Store.Batch | "clear")[];
   other?: Store.Batch;
-  // Opened again from a file made before counts were kept.
   before?: true;
   expect: Store.Written;
 };

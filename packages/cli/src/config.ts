@@ -82,7 +82,6 @@ export namespace Config {
     | { ok: true; source: Source }
     | { ok: false; issues: Fail.Issue[] };
 
-  // Spigot reads provider, index and interval; the provider checks the rest.
   function enter(home: string, dir: string, name: string, entry: Entry): Read {
     const { provider: kind, index: at, interval, ...rest } = entry;
     const provider = Providers.all[kind];

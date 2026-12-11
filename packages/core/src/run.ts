@@ -76,8 +76,6 @@ export namespace Run {
   const reason = (error: unknown) =>
     error instanceof Error ? error.message : String(error);
 
-  // A run that catches up notes when and what it wrote; one that fails notes
-  // when and why.
   export function once(
     source: Source,
     d: Deps,
@@ -107,7 +105,6 @@ export namespace Run {
     );
   }
 
-  // Rederives a source's rows from what its provider kept, fetching nothing.
   export function replay(
     source: Source,
     d: Deps,

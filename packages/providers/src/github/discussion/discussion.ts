@@ -4,8 +4,6 @@ import { Github } from "../github";
 import { Api } from "./api";
 
 export namespace Discussion {
-  // Discussions are only in GraphQL, which answers no one without a token,
-  // even about a public repo.
   export const Config = z.strictObject({
     repo: Github.Repo,
     token: Github.Token,
@@ -22,7 +20,6 @@ export namespace Discussion {
     chunk: 1000,
   };
 
-  // An enterprise account has no database id, so it goes by its login.
   const id = (actor: Api.Actor | null): Store.Id | null =>
     actor === null ? null : (actor.databaseId ?? actor.login);
 
@@ -37,8 +34,6 @@ export namespace Discussion {
           },
         ];
 
-  // A discussion's category is its container. A reply's parent is the
-  // comment it answers; GitHub threads replies no deeper than that.
   export const readers: Record<string, Keep.Reader> = {
     discussion: Keep.reader(Api.Discussion, (d) => ({
       containers: [{ id: d.category.id, name: d.category.name }],
@@ -70,11 +65,6 @@ export namespace Discussion {
     })),
   };
 
-  // Discussions come in the order of a hidden time that the updatedAt they
-  // show can trail by months. A cursor holds that time and an id, so a run
-  // picks up after the last discussion it saw, and one touched since comes
-  // again with all its comments. A reply that leaves the time alone, which
-  // GitHub does now and then, waits for the next touch to its discussion.
   const cursor = "cursor";
 
   const Cursor = z.string().nullable();

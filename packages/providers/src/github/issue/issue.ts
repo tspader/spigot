@@ -50,11 +50,6 @@ export namespace Issue {
     })),
   };
 
-  // GitHub orders and filters on a hidden time that the updated_at it returns
-  // can trail or lead by years, so no row's updated_at is a safe next since.
-  // A jump to a later since is kept only if the last row before it comes back,
-  // which proves nothing between them was skipped; otherwise the crawl turns
-  // the page from where it was.
   const Jump = z.object({ since: z.string(), anchor: z.number().int() });
 
   const Mark = z.object({

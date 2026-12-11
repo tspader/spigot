@@ -19,7 +19,6 @@ export namespace Zulip {
 
   export const defaults: Options = { page: 1000, chunk: 1000 };
 
-  // Resolving a topic renames it with this prefix; it is still one thread.
   export const thread = (stream: number, topic: string): string =>
     `${stream}/${topic.replace(/^✔ /, "")}`;
 
@@ -30,8 +29,6 @@ export namespace Zulip {
     ".": ".2E",
   };
 
-  // Zulip's fragment encoding, which hides percent escapes from browsers
-  // that decode the hash themselves.
   export const encode = (text: string): string =>
     encodeURIComponent(text).replace(/[%().]/g, (c) => hashed[c]!);
 
@@ -64,7 +61,6 @@ export namespace Zulip {
     };
   };
 
-  // A message outside the streams filter is left out: neither emitted nor kept.
   const readers = (streams?: string[]): Record<string, Keep.Reader> => ({
     member: Keep.reader(Api.User, (u) => ({
       authors: [{ id: u.user_id, name: u.full_name, bot: u.is_bot ? 1 : 0 }],
@@ -86,9 +82,6 @@ export namespace Zulip {
       config: Config,
       pace: { gap: 1000, keep: 0.2 },
 
-      // Users go first so the index keeps their rows over the thinner ones
-      // each message carries for its sender. "member" sorts before
-      // "message", so a replay keeps the same order.
       async run(ctx) {
         const read = readers(ctx.config.streams);
         Keep.save(ctx, read, await Api.users(ctx.http, ctx.config));

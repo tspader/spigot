@@ -1,27 +1,3 @@
-# Keeps every source in the spigot config current: each one syncs at start,
-# then again its interval after its last run finished.
-#
-#   mkdir -p ~/.config/systemd/user
-#   ln -sf "$PWD/integration/spigot.service" ~/.config/systemd/user/
-#   systemctl --user daemon-reload
-#   systemctl --user enable --now spigot.service
-#   journalctl --user -u spigot -f
-#
-# `spigot-daemon` is a `bun link` shim (run `bun link` in packages/cli) in
-# bun's global bin dir (~/.bun/bin), and its shebang needs `bun` itself on
-# PATH. Neither can come from the user manager's inherited PATH: a session
-# (re)start pushes the login-shell environment into the manager, and a
-# non-interactive login shell has no ~/.bun/bin, so the daemon would die with
-# status=127 on the next restart. Hence the unit-local PATH below.
-#
-# Configuration lives in ~/.config/spigot/config.toml (schema:
-# packages/cli/src/config.ts); `[daemon] interval` is the default number of
-# seconds between a source's runs, and an `interval` in a source's own table
-# overrides it.
-#
-# Syncing only needs the login session, not a graphical one, so
-# `loginctl enable-linger $USER` keeps it running between logins.
-
 [Unit]
 Description=spigot — keep every configured source current
 
@@ -29,20 +5,13 @@ Description=spigot — keep every configured source current
 Type=simple
 Environment=PATH=%h/.bun/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=%h/.bun/bin/spigot-daemon
-
 Restart=on-failure
 RestartSec=30
-# SIGTERM stops every run at its next page boundary; each page is committed
-# with its cursor, so a stop mid-backfill resumes on the next start.
 KillSignal=SIGTERM
 TimeoutStopSec=30
-
-# A backfill writes to the index for hours; it must never compete with
-# foreground work for the machine.
 Nice=10
 CPUWeight=20
 IOSchedulingClass=idle
-
 StandardOutput=journal
 StandardError=journal
 

@@ -17,8 +17,6 @@ export namespace Html {
       : raw;
   }
 
-  // Entities as the characters they stand for; one that names nothing stays
-  // as written.
   export const decode = (html: string): string =>
     html.replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, entity);
 }

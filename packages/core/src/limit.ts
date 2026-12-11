@@ -9,8 +9,6 @@ export namespace Limit {
 
   export const pace: Pace = { gap: 1000, keep: 0.2 };
 
-  // A quota belongs to a host and a credential, whichever sources share them.
-  // A host that keeps more than one quota for a credential names them apart.
   export function bucket(url: string, secret?: string, name?: string): string {
     const host = new URL(url).host;
     const at = name === undefined ? host : `${host}/${name}`;
@@ -30,8 +28,6 @@ export namespace Limit {
   export const spent = (pace: Pace, quota: Quota): boolean =>
     quota.remaining <= quota.limit * pace.keep;
 
-  // Claims the next send time and returns how long to wait for it, so
-  // concurrent callers on one gate are spaced instead of sent together.
   export function reserve(gate: Gate, now: number): number {
     const at = Math.max(
       now,

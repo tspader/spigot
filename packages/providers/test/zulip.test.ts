@@ -132,9 +132,6 @@ Testing.each("Zulip link", links, (it) => {
   ).toBe(it.expect);
 });
 
-// One run per step, all on one provider file and one index. `hits` are the
-// fake's requests for that run, and `emitted` every message id emitted
-// across the runs in order, so a repeat or a gap shows.
 type Step = { add?: Post[]; stop?: number; hits: string[] };
 
 type Case = {
